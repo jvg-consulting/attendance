@@ -33,9 +33,25 @@ function device() { var u = navigator.userAgent; var m = /\(([^)]+)\)/.exec(u); 
 function hideSplash(msg) { var s = $('#splash'); if (msg) { $('#splashMsg').textContent = msg; return; } s.style.opacity = 0; setTimeout(function () { s.style.display = 'none'; }, 300); }
 function setAccent(c) { document.documentElement.style.setProperty('--acc', c || '#00058A'); document.documentElement.style.setProperty('--acc2', (c || '#00058A') + '18'); var m = $('meta[name=theme-color]'); if (m) m.content = c || '#00058A'; }
 
+/* ---------------- install as an app (home-screen icon) */
+var deferredInstall = null, isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent), standalone = (window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true;
+window.addEventListener('beforeinstallprompt', function (e) { e.preventDefault(); deferredInstall = e; showInstallBar(); });
+function installBtn() { return !standalone && (deferredInstall || isIOS); }
+function doInstall() {
+  if (deferredInstall) { deferredInstall.prompt(); deferredInstall.userChoice.then(function () { deferredInstall = null; var b = $('#instBar'); if (b) b.remove(); }); return; }
+  if (isIOS) { sheet('<h3>📲 Add JVG Attendance to your home screen</h3><ol style="line-height:1.9;padding-left:20px"><li>Open this page in <b>Safari</b>.</li><li>Tap the <b>Share</b> button ⬆ at the bottom.</li><li>Scroll and tap <b>Add to Home Screen</b>, then <b>Add</b>.</li></ol><p class="muted">The JVG icon with the green tick appears on your home screen.</p><button class="btn" style="width:100%" id="iOk">OK</button>'); $('#iOk').onclick = closeSheet; }
+}
+function showInstallBar() {
+  if (!installBtn() || $('#instBar') || store.get('jvgNoInst') === '1') return;
+  var b = document.createElement('div'); b.id = 'instBar';
+  b.innerHTML = '<img src="icon-192.png" alt=""><div><b>Get the JVG Attendance app</b><span>Add the icon to your home screen</span></div><button id="instGo">Install</button><button id="instX" aria-label="Close">✕</button>';
+  document.body.appendChild(b); $('#instGo').onclick = doInstall; $('#instX').onclick = function () { store.set('jvgNoInst', '1'); b.remove(); };
+}
+
 /* ---------------- start */
 function start() {
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(function () { });
+  if (isIOS) setTimeout(showInstallBar, 2500);
   var q = new URLSearchParams(location.search);
   if (q.get('d')) return renderDecision(q.get('d'), q.get('a'));
   S.token = store.get('jvgTok');
@@ -48,6 +64,7 @@ function loadMe() {
     if (j.waiting) return renderPending();
     setAccent(S.me.prefs && S.me.prefs.accent);
     shell(); go(S.tab || 'home');
+    if (S.me.needPhone) askPhone();
   });
 }
 function shell() {
@@ -78,7 +95,7 @@ function signOut(silent) {
 function renderLogin(mode) {
   $('#top').hidden = true; $('#tabs').hidden = true;
   var reg = mode === 'register';
-  view.innerHTML = '<div class="login"><img src="icon-192.png" alt=""><h2>JVG Attendance</h2><p class="muted">' + (reg ? 'Register once – you stay signed in on this phone.' : 'Sign in with your e-mail – we send you a code.') + '</p>' +
+  view.innerHTML = '<div class="login"><img src="icon-192.png" alt=""><h2>JVG Attendance</h2><p class="muted">' + (reg ? 'Great careers are built one great day at a time. Welcome aboard!' : 'Show up, shine, and make every day count.') + '</p>' +
     '<div class="card" id="lf">' + (reg ?
       '<label>Full name *</label><input id="fName" autocomplete="name">' +
       '<label>E-mail * (official or personal – this will be your login)</label><input id="fEmail" type="email" autocomplete="email" inputmode="email">' +
@@ -114,6 +131,10 @@ function renderLogin(mode) {
       loadMe();
     }).catch(function (e) { busy(b, false); $('#lErr').textContent = e.message; });
   };
+}
+function askPhone() {
+  sheet('<h3>One last step</h3><p class="muted">Add your mobile number – one number belongs to one person.</p><label>Mobile number</label><input id="apPh" type="tel" inputmode="numeric" maxlength="10" placeholder="10 digits"><div class="err" id="apErr"></div><button class="btn" style="width:100%;margin-top:8px" id="apGo">Save</button>');
+  $('#apGo').onclick = function () { var b = this; busy(b, true); api('setPhone', { phone: $('#apPh').value }).then(function () { closeSheet(); toast('Saved'); S.me.needPhone = false; }).catch(function (e) { busy(b, false); $('#apErr').textContent = e.message; }); };
 }
 function renderPending() {
   $('#top').hidden = true; $('#tabs').hidden = true;
@@ -158,7 +179,7 @@ function renderHome() {
     'Checked in <b>' + t.in + '</b>' + (lateNow ? ' <span class="chip warn">Late</span>' : ' <span class="chip ok">On time</span>') + (t.out ? ' · out <b>' + t.out + '</b>' : '');
   var odBanner = t.state === 'od' && nextDue(t).over ? '<div class="banner bad">📍 Your OD location punch is due – tap the yellow button.</div>' : '';
   var fix = d.month.days.filter(function (x) { return x.fix && !x.t; }).slice(-5);
-  var pay = d.pay, est = pay ? Math.round(pay.ctc * pay.projected / pay.dim) : 0;
+  var pay = d.pay, est = pay ? calcSalary(pay, pay.projected).net : 0;
   view.innerHTML = odBanner +
     (d.myOpen ? '<div class="banner">⏳ You have ' + d.myOpen + ' request(s) waiting for approval.</div>' : '') +
     '<div class="card quote">“' + esc(d.quote) + '”</div>' +
@@ -166,10 +187,10 @@ function renderHome() {
     (t.log.length ? '<ul class="log" style="text-align:left;margin-top:12px">' + t.log.map(logLi).join('') + '</ul>' : '') + '</div>' +
     '<div class="card"><h3>' + esc(d.month.label) + ' <small>so far</small></h3><div class="tiles">' +
       tile('Present', m.present, (m.half ? m.half + ' half day(s)' : '') + (m.od ? (m.half ? ' · ' : '') + m.od + ' on OD' : '')) +
-      tile('Late', m.lates, (r.freeLates - m.lates > 0 ? (r.freeLates - m.lates) + ' free left' : m.lateCut ? m.lateCut + ' day cut' : 'next lates cut pay')) +
-      tile('Paid leave left', lv.left, lv.probation ? 'probation' : lv.quarter.split(' (')[0]) +
+      tile('Late', m.lates, (r.freeLates - m.lates > 0 ? (r.freeLates - m.lates) + ' free left' : m.lateCut ? fmtN(m.lateCut) + ' day adjusted' : 'next lates cost ½ day')) +
+      tile('Leave balance', fmtN(lv.left), lv.probation ? 'probation' : (lv.add ? '+' + lv.add + ' credited this month' : 'carried forward')) +
       tile('Absent / LOP', fmtN(m.absent + m.lop), m.lop ? fmtN(m.lop) + ' unpaid leave' : '') + '</div>' +
-      (pay ? '<p class="muted" style="margin:10px 0 0">Estimated salary this month: <b style="color:var(--ink)">' + rupee(est) + '</b> (if you attend every remaining working day) · <a href="#" class="lnk" id="hPay">calculator</a></p>' : '') + '</div>' +
+      (pay ? '<p class="muted" style="margin:10px 0 0">Estimated take-home this month: <b style="color:var(--ink)">' + rupee(est) + '</b> (if you attend every remaining working day) · <a href="#" class="lnk" id="hPay">calculator</a></p>' : '') + '</div>' +
     (fix.length ? '<div class="card"><h3>Needs attention</h3><div class="list">' + fix.map(function (x) {
       return '<div class="item"><div class="top"><span><b>' + fmtD(x.d) + '</b> · ' + codeLabel(x) + (x.note ? ' · <span class="muted">' + esc(x.note) + '</span>' : '') + '</span><button class="btn small sec" data-fix="' + x.d + '">Regularise</button></div></div>'; }).join('') + '</div></div>' : '');
   var on = function (id, fn) { var b = $('#' + id); if (b) b.onclick = fn; };
@@ -212,8 +233,8 @@ setInterval(function () {
 document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible' && S.token && S.me && S.tab === 'home' && S.data && !S.data.waiting) loadMe().catch(function () { }); });
 
 /* ---------------- calendar */
-var CODE = { 'P': 'Present', '½P': 'Half day', 'A': 'Absent', 'L': 'Paid leave', 'L½': 'Half-day leave', 'LOP': 'Unpaid leave', 'LOP½': 'Half-day unpaid', 'WO': 'Weekly off', 'H': 'Holiday', 'OD': 'On duty', '-': 'Not employed' };
-function codeCls(c) { return c === '½P' ? 'c-half' : c ? 'c-' + c : 'c-none'; }
+var CODE = { 'P': 'Present', 'P/A': 'Half day', 'A': 'Absent', 'L': 'Paid leave', 'L/LOP': 'Leave – part unpaid', 'LOP': 'Unpaid leave', 'WO': 'Weekly off', 'H': 'Holiday', 'OD': 'On duty', '-': 'Not employed' };
+function codeCls(c) { return c === 'P/A' ? 'c-half' : c === 'L/LOP' ? 'c-LOP' : c ? 'c-' + c : 'c-none'; }
 function codeLabel(x) { return (CODE[x.c] || (x.t ? 'Today' : '—')) + (x.l ? ' · late' : ''); }
 function renderCal(month) {
   month = month || S.month || S.data.month.month; S.month = month;
@@ -228,9 +249,9 @@ function drawCal(j) {
   view.innerHTML = '<div class="card"><div class="row" style="align-items:center"><button class="btn sec small" id="cPrev" style="flex:0">‹</button><h3 style="text-align:center;margin:0">' + esc(M.label) + '</h3><button class="btn sec small" id="cNext" style="flex:0">›</button></div><div class="sp"></div>' +
     '<div class="cal">' + DOW.map(function (d) { return '<div class="h">' + d[0] + '</div>'; }).join('') + cells + '</div>' +
     '<div class="legend">' + [['P', 'Present'], ['half', '½ day'], ['A', 'Absent'], ['L', 'Paid leave'], ['LOP', 'Unpaid'], ['OD', 'On duty'], ['WO', 'Off / holiday']].map(function (l) { return '<span class="c-' + l[0] + '">' + l[1] + '</span>'; }).join('') + '<span style="color:var(--warn)">● late</span></div></div>' +
-    '<div class="card"><h3>Month summary</h3><div class="tiles">' + tile('Present', t.present, t.half ? '+ ' + t.half + ' half day(s)' : '') + tile('Late', t.lates, t.lateCut ? t.lateCut + ' day cut' : (S.data.rules.freeLates + ' free / month')) +
+    '<div class="card"><h3>Month summary</h3><div class="tiles">' + tile('Present', t.present, t.half ? '+ ' + t.half + ' half day(s)' : '') + tile('Late', t.lates, t.lateCut ? fmtN(t.lateCut) + ' day adjusted' : (S.data.rules.freeLates + ' free / month')) +
     tile('Paid leave', fmtN(t.paidLeave), t.lop ? fmtN(t.lop) + ' unpaid' : '') + tile('Absent', fmtN(t.absent), t.missingOut ? t.missingOut + ' without check-out' : '') + '</div>' +
-    '<p class="muted" style="margin:10px 0 0">Paid days so far: <b style="color:var(--ink)">' + fmtN(t.paidDays) + '</b> of ' + M.days.length + ' (weekly offs and holidays are paid).</p></div>';
+    '<p class="muted" style="margin:10px 0 0">Pay days so far: <b style="color:var(--ink)">' + fmtN(t.paidDays) + '</b> of ' + M.days.length + ' · leave balance <b style="color:var(--ink)">' + fmtN(t.leaveClose) + '</b>. Weekly offs and holidays are paid; a half day (P/A) takes the other half from the leave balance.</p></div>';
   $('#cPrev').onclick = function () { renderCal(shiftMonth(M.month, -1)); };
   $('#cNext').onclick = function () { renderCal(shiftMonth(M.month, 1)); };
   Array.prototype.forEach.call(view.querySelectorAll('.cal .d'), function (c) { c.onclick = function () { dayDetail(c.dataset.d); }; });
@@ -247,10 +268,10 @@ function dayDetail(k) {
 /* ---------------- leave, regularisation, planned OD */
 function renderLeave() {
   var l = S.data.leave, r = S.data.rules;
-  view.innerHTML = '<div class="card"><h3>Paid leave · ' + esc(l.quarter) + '</h3><div class="tiles">' + tile('Credited', l.credit, l.probation ? 'probation' : 'this quarter') + tile('Used', fmtN(l.used), l.pending ? fmtN(l.pending) + ' pending' : '') +
-    tile('Left', fmtN(l.left), 'lapses ' + esc(l.quarter.split('(')[1] ? 'at quarter end' : '')) + tile('Unpaid (LOP)', fmtN(l.lop), 'this quarter') + '</div>' +
-    '<p class="muted" style="margin:10px 0 0">' + (l.probation ? '🕒 You are on probation' + (l.probationEnds ? ' until <b>' + fmtD(l.probationEnds) + '</b>' : '') + ' – leave taken now is unpaid. ' + r.perQuarter + ' paid leaves are credited every quarter from <b>' + fmtD(l.nextCredit) + '</b>.' :
-      r.perQuarter + ' paid leaves every quarter (Jan, Apr, Jul, Oct). Unused leaves lapse at the end of the quarter. No leave encashment.') + '</p></div>' +
+  view.innerHTML = '<div class="card"><h3>Leave balance · ' + esc(l.label) + '</h3><div class="tiles">' + tile('Opening', fmtN(l.op), 'carried forward') + tile('Credited', fmtN(l.add), l.probation ? 'probation' : 'this month') +
+    tile('Availed', fmtN(l.used), (l.lateFromLeave ? fmtN(l.lateFromLeave) + ' for lates · ' : '') + (l.pending ? fmtN(l.pending) + ' pending' : '')) + tile('Balance', fmtN(l.left), l.lop ? fmtN(l.lop) + ' unpaid this month' : '') + '</div>' +
+    '<p class="muted" style="margin:10px 0 0">' + (l.probation ? '🕒 Probation' + (l.probationEnds ? ' until <b>' + fmtD(l.probationEnds) + '</b>' : '') + ' – no leave credit yet; leave without balance is unpaid. ' + l.perQuarter + ' leaves are credited every quarter from <b>' + fmtD(l.nextCredit) + '</b>.' :
+      l.perQuarter + ' paid leaves are credited every quarter (Jan, Apr, Jul, Oct)' + (l.carry ? ' and the balance carries forward' : '; unused leave lapses at quarter end') + '. Late deductions and half days are adjusted from the balance first. No leave encashment.') + '</p></div>' +
     '<div class="card"><h3>Apply</h3><div class="seg wrap" id="lType">' + ['Leave', 'Emergency leave', 'Regularise', 'OD'].map(function (t, i) { return '<button data-v="' + t + '"' + (i ? '' : ' class="on"') + '>' + (t === 'OD' ? 'On duty' : t) + '</button>'; }).join('') + '</div><div id="lForm"></div></div>' +
     '<div class="card"><h3>My requests</h3><div class="list" id="myReq"><p class="muted">Loading…</p></div></div>';
   var type = 'Leave';
@@ -296,39 +317,57 @@ function myRequests() {
   }).catch(function (e) { $('#myReq').innerHTML = '<p class="err">' + esc(e.message) + '</p>'; });
 }
 
-/* ---------------- pay: salary calculator + payslip */
+/* ---------------- pay: salary calculator + payslip (same maths as the JVG salary sheet) */
+function ptOf(slabs, g) { var L = String(slabs || '').split(',').map(function (x) { var p = x.split(':'); return [/above/i.test(p[0]) ? Infinity : Number(p[0]), Number(p[1])]; }); for (var i = 0; i < L.length; i++) if (g <= L[i][0]) return L[i][1]; return 0; }
+function calcSalary(p, payDays, fixedOverride) {
+  var f = fixedOverride || p.fixed, e = function (v) { return Math.round(v / p.dim * payDays); }, b = e(f.basic), g = b + e(f.hra) + e(f.conv) + e(f.med) + e(f.spl);
+  var epf = p.epfOn ? Math.round(b >= p.epfCapAt ? p.epfCap : b * p.epfPct / 100) : 0, esi = p.esiOn && f.basic <= p.esiLimit ? Math.ceil(Math.round(b * p.esiPct * 10) / 1000) : 0;
+  var pt = g > 0 && !p.stipend ? ptOf(p.pt, g) : 0;
+  return { gross: g, epf: epf, esi: esi, pt: pt, ded: epf + esi + pt, net: g - epf - esi - pt };
+}
 function renderPay() {
   var p = S.data.pay, months = [], d = new Date(); d.setDate(1);
   for (var i = 0; i < 12; i++) { var k = d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2); if (!S.me.doj || k >= S.me.doj.slice(0, 7)) months.push(k); d.setMonth(d.getMonth() - 1); }
-  view.innerHTML = '<div class="card"><h3>💰 Salary calculator <small>– this month</small></h3>' + (p ? '' : '<p class="muted">' + (S.me.prefs && S.me.prefs.hideSalary ? 'Salary figures are hidden (Profile → show salary).' : 'Your salary details are not set up yet – the admin will add them. You can still try the calculator with any amount.') + '</p>') +
-    '<label>Monthly CTC (₹)</label><input id="kCtc" type="number" inputmode="numeric" value="' + (p ? p.ctc : '') + '">' +
+  view.innerHTML = '<div class="card"><h3>💰 Salary calculator <small>– this month</small></h3>' + (p ? '<p class="muted">Fixed monthly salary <b style="color:var(--ink)">' + rupee(p.fixed.gross) + '</b>. Try what changes if you take leave, miss days or come late.</p>' :
+      '<p class="muted">' + (S.me.prefs && S.me.prefs.hideSalary ? 'Salary figures are hidden (Profile → show salary).' : 'Your salary details are not set up yet – the admin will add them. You can still try the calculator with any amount.') + '</p><label>Monthly salary (₹)</label><input id="kCtc" type="number" inputmode="numeric">') +
     '<div class="row"><div><label>Extra leave</label><input id="kLv" type="number" min="0" step="0.5" value="0"></div><div><label>Extra absent</label><input id="kAb" type="number" min="0" step="0.5" value="0"></div><div><label>Extra lates</label><input id="kLt" type="number" min="0" value="0"></div></div>' +
-    '<div id="kOut" style="margin-top:12px"></div><p class="muted">An estimate. The final amount follows the attendance at month end, approvals and any advance recovery.</p></div>' +
-    '<div class="card"><h3>🧾 Payslip</h3><p class="muted">For your security, a one-time code is sent to the Admin head and the MD. Ask them for the code, then enter it here.</p>' +
+    '<div id="kOut" style="margin-top:12px"></div><p class="muted">An estimate for the full month, assuming you attend every remaining working day. The final amount follows the month-end attendance, approvals, TDS, incentive and any advance recovery.</p></div>' +
+    '<div class="card"><h3>🧾 Payslip</h3><p class="muted">For your security, a one-time code goes to the Admin head and the MD. Ask them for it and enter it here.</p>' +
     '<label>Month</label><select id="psM">' + months.map(function (k) { var x = k.split('-'); return '<option value="' + k + '">' + MONTHS[x[1] - 1] + ' ' + x[0] + '</option>'; }).join('') + '</select>' +
     '<button class="btn" style="width:100%;margin-top:10px" id="psAsk">Ask for the code</button><div id="psCode" hidden><label>Code from the Admin head / MD</label><input id="psC" class="code" inputmode="numeric" maxlength="6"><button class="btn ok" style="width:100%;margin-top:10px" id="psGo">Show payslip</button></div><div class="err" id="psErr"></div><div id="psOut"></div></div>';
   var calc = function () {
-    var ctc = Number($('#kCtc').value) || 0, lv = Number($('#kLv').value) || 0, ab = Number($('#kAb').value) || 0, lt = Number($('#kLt').value) || 0;
-    var base = p || { dim: 30, projected: 30, lateCut: 0, lates: 0, freeLates: S.data.rules.freeLates, perCut: S.data.rules.perCut, pfPct: 0, esiPct: 0, pt: 0 };
-    var left = S.data.leave.left, lop = Math.max(0, lv - left), lates = base.lates + lt, cut = lates > base.freeLates ? Math.floor((lates - base.freeLates) / base.perCut) * 0.5 : 0;
-    var paid = Math.max(0, base.projected + base.lateCut - ab - lop - cut), gross = Math.round(ctc * paid / base.dim), ded = Math.round(gross * (base.pfPct + base.esiPct) / 100) + (gross ? base.pt : 0);
-    $('#kOut').innerHTML = '<div class="tiles">' + tile('Paid days', fmtN(paid), 'of ' + base.dim) + tile('Gross', rupee(gross), '') + tile('Deductions', rupee(ded), cut ? fmtN(cut) + ' day late cut' : '') + tile('Take home', rupee(gross - ded), lop ? fmtN(lop) + ' day(s) unpaid leave' : '') + '</div>';
+    var lv = Number($('#kLv').value) || 0, ab = Number($('#kAb').value) || 0, lt = Number($('#kLt').value) || 0;
+    var base = p || { dim: 30, projected: 30, lateCut: 0, lateToPay: 0, lates: 0, balAfter: 0, freeLates: S.data.rules.freeLates, perCut: S.data.rules.perCut, epfOn: true, esiOn: true, epfPct: 12, epfCapAt: 25001, epfCap: 3000, esiPct: 0.75, esiLimit: 21000, pt: '15000:0, 20000:150, above:200' };
+    var fixed = p ? null : (function () { var g = Number($('#kCtc').value) || 0, b = Math.round(g / 2), h = Math.round(b / 2), c = Math.min(1600, Math.max(0, g - b - h)), m = Math.min(1500, Math.max(0, g - b - h - c)); return { basic: b, hra: h, conv: c, med: m, spl: g - b - h - c - m, gross: g }; })();
+    var bal = Math.max(0, base.balAfter), fromBal = Math.min(bal, lv), lop = lv - fromBal; bal -= fromBal;
+    var lates = base.lates + lt, cut = lates > base.freeLates ? Math.floor((lates - base.freeLates) / base.perCut) * 0.5 : 0, extraCut = Math.max(0, cut - base.lateCut), cutPay = Math.max(0, extraCut - bal);
+    var pd = Math.max(0, base.projected - ab - lop - cutPay), s = calcSalary(base, pd, fixed);
+    $('#kOut').innerHTML = '<div class="tiles">' + tile('Pay days', fmtN(pd), 'of ' + base.dim) + tile('Gross earned', rupee(s.gross), '') + tile('EPF + ESIC + PT', rupee(s.ded), cut ? fmtN(cut) + ' day late adjustment' : '') + tile('Take home', rupee(s.net), lop ? fmtN(lop) + ' day(s) unpaid leave' : '') + '</div>';
   };
-  ['kCtc', 'kLv', 'kAb', 'kLt'].forEach(function (id) { $('#' + id).oninput = calc; }); calc();
+  ['kCtc', 'kLv', 'kAb', 'kLt'].forEach(function (id) { var x = $('#' + id); if (x) x.oninput = calc; }); calc();
   $('#psAsk').onclick = function () { var b = this; busy(b, true, 'Sending…'); $('#psErr').textContent = '';
     api('payslipCode', { month: $('#psM').value }).then(function (j) { busy(b, false); b.textContent = 'Send the code again'; $('#psCode').hidden = false; toast(j.msg, 5000); }).catch(function (e) { busy(b, false); $('#psErr').textContent = e.message; }); };
   $('#psGo').onclick = function () { var b = this; busy(b, true); $('#psErr').textContent = '';
     api('payslip', { month: $('#psM').value, code: $('#psC').value }).then(function (j) { busy(b, false); showSlip(j.slip); }).catch(function (e) { busy(b, false); $('#psErr').textContent = e.message; }); };
 }
+/** payslip – the JVG layout (company header, employee details, earnings fixed / earned, deductions, net pay in words), tidied */
 function slipHtml(s) {
-  var a = s.att, p = s.pay, line = function (l, v, cls) { return '<tr' + (cls ? ' class="' + cls + '"' : '') + '><td>' + l + '</td><td class="r">' + v + '</td></tr>'; };
-  return '<div class="slip"><div style="display:flex;justify-content:space-between;align-items:center"><div><h2>' + esc(s.company) + '</h2><div class="muted">Payslip for ' + esc(s.month) + (s.provisional ? ' · provisional' : '') + '</div></div><img src="icon-192.png" style="width:48px;height:48px" alt=""></div>' +
-    '<table>' + line('Employee', esc(s.name) + ' (' + esc(s.id) + ')') + line('Designation / team', esc([s.desig, s.team].filter(Boolean).join(' · '))) + line('Date of joining', esc(s.doj)) + '</table>' +
-    '<table>' + line('Days in month', a.dim) + line('Present', a.present + (a.half ? ' + ' + a.half + ' half day(s)' : '')) + line('Paid leave', fmtN(a.paidLeave)) + line('Unpaid leave (LOP)', fmtN(a.lop)) + line('Absent', fmtN(a.absent)) +
-      line('Weekly off / holidays', a.wo) + line('Late days · cut', a.lates + ' · ' + fmtN(a.lateCut) + ' day') + line('Paid days', '<b>' + fmtN(a.paidDays) + '</b>') + '</table>' +
-    '<table>' + line('Monthly CTC', rupee(p.ctc)) + line('Gross earned (CTC × paid days ÷ ' + a.dim + ')', rupee(p.gross)) + (p.pf ? line('PF', '− ' + rupee(p.pf)) : '') + (p.esi ? line('ESI', '− ' + rupee(p.esi)) : '') + (p.pt ? line('Professional tax', '− ' + rupee(p.pt)) : '') +
-      (p.advance ? line('Advance recovered', '− ' + rupee(p.advance)) : '') + line('Net pay', rupee(p.net), 'tot') + '</table>' +
-    '<p class="muted" style="margin:8px 0 0">' + esc(s.words) + '</p><p class="muted" style="font-size:11px">' + esc(s.note) + ' Generated ' + esc(s.generated) + '.</p></div>';
+  var a = s.att, p = s.pay, f = p.fixed, x = p.earned, n = function (v) { return Math.round(v || 0).toLocaleString('en-IN'); }, dash = function (v) { return v ? n(v) : '–'; };
+  var it = function (k, v) { return '<div><span>' + k + '</span><b>' + esc(v === 0 ? '0' : (v || '–')) + '</b></div>'; };
+  var ear = [['Basic pay', f.basic, x.basic], ['House rent allowance', f.hra, x.hra], ['Conveyance', f.conv, x.conv], ['Medical', f.med, x.med], ['Special allowance', f.spl, x.spl]];
+  if (p.incentive) ear.push(['Incentive', '', p.incentive]);
+  var ded = (p.stipend ? [] : [['Employee EPF', p.epf], ['ESIC', p.esi], ['Professional tax', p.pt]]).concat([['TDS', p.tds], ['Advance recovery', p.advance], ['Other deductions', p.other]]);
+  return '<div class="slip2"><div class="hd"><img src="icon-192.png" alt=""><div><b>' + esc(String(s.company).toUpperCase()) + '</b><small>' + esc(s.address || '') + '</small></div></div>' +
+    '<div class="ttl">' + (p.stipend ? 'STIPEND' : 'PAY') + ' SLIP · ' + esc(String(s.month).toUpperCase()) + (s.provisional ? ' (PROVISIONAL)' : '') + '</div>' +
+    '<div class="dg">' + it('Employee name', s.name) + it('Employee code', s.id) + it('Designation', s.desig) + it('Department', s.team) + it('Date of joining', s.doj) + it('Location', s.loc) +
+      it('PAN', s.pan) + it('UAN', s.uan) + it('ESIC IP', s.esic) + it('Days in month', a.dim) + it('Pay days', fmtN(a.payDays)) + it('LOP days', fmtN(a.ncp)) +
+      it('Leave balance', fmtN(s.leave.close)) + it('Late days', a.lates + ((a.lateFromLeave || a.lateToPay) ? ' · ' + fmtN((a.lateFromLeave || 0) + (a.lateToPay || 0)) + ' day adj.' : '')) + '</div>' +
+    '<div class="mt"><table><tr><th>Earnings</th><th class="r">Fixed</th><th class="r">Earned</th></tr>' + ear.map(function (e) { return '<tr><td>' + e[0] + '</td><td class="r">' + dash(e[1]) + '</td><td class="r">' + dash(e[2]) + '</td></tr>'; }).join('') +
+      '<tr class="tot"><td>Total earnings</td><td class="r">' + n(f.gross) + '</td><td class="r">' + n(p.gross + (p.incentive || 0)) + '</td></tr></table>' +
+    '<table><tr><th>Deductions</th><th class="r">Amount</th></tr>' + ded.map(function (d) { return '<tr><td>' + d[0] + '</td><td class="r">' + dash(d[1]) + '</td></tr>'; }).join('') +
+      '<tr class="tot"><td>Total deductions</td><td class="r">' + n(p.deductions) + '</td></tr></table></div>' +
+    '<div class="net"><span>NET PAY (₹)</span><b>₹ ' + n(p.net) + '</b></div><div class="wd">' + esc(s.words) + '</div>' +
+    '<div class="ft">' + esc(s.note) + '<br>Generated ' + esc(s.generated) + ' · amounts in ₹</div></div>';
 }
 function showSlip(s) {
   $('#psOut').innerHTML = '<div class="sp"></div>' + slipHtml(s) + '<button class="btn" style="width:100%;margin-top:10px" id="psPrint">⬇ Save as PDF / print</button>';
@@ -343,7 +382,7 @@ function renderAppr(hist) {
     var list = hist ? j.history : j.pending;
     $('#aList').innerHTML = list.length ? list.map(function (x) {
       return '<div class="item"><div class="top"><span><b>' + esc(x.name) + '</b></span>' + stChip(x.status) + '</div><div>' + reqLine(x) + '</div><div class="muted">' + esc(x.reason) + ' · asked ' + esc(x.raised) + '</div>' +
-        (x.balance ? '<div class="muted">Paid leave left: <b>' + fmtN(x.balance.left) + '</b>' + (x.balance.probation ? ' (probation – unpaid)' : '') + '</div>' : '') +
+        (x.balance ? '<div class="muted">Leave balance: <b>' + fmtN(x.balance.left) + '</b>' + (x.balance.probation ? ' (probation)' : '') + ' – days beyond the balance are unpaid</div>' : '') +
         (hist ? '<div class="muted">' + esc(x.decidedBy) + ' ' + esc(x.decidedOn) + (x.comment ? ' · “' + esc(x.comment) + '”' : '') + '</div>' :
           '<input placeholder="Comment (optional)" data-c="' + esc(x.id) + '" style="margin-top:6px"><div class="row" style="margin-top:6px"><button class="btn bad small" data-no="' + esc(x.id) + '">✖ Reject</button><button class="btn ok small" data-yes="' + esc(x.id) + '">✔ Approve</button></div>') + '</div>';
     }).join('') : '<p class="muted">' + (hist ? 'Nothing decided yet.' : 'Nothing waiting for you. 🎉') + '</p>';
@@ -359,7 +398,7 @@ function renderDecision(tok, a) {
   view.innerHTML = '<div class="login"><img src="icon-192.png" alt=""><h2>Approval</h2><div class="card" id="dc"><p class="muted">Loading the request…</p></div></div>';
   api('decideLink', { d: tok, peek: 1 }).then(function (j) {
     var x = j.req;
-    $('#dc').innerHTML = '<p><b>' + esc(x.name) + '</b></p><p>' + reqLine(x) + '</p><p class="muted">' + esc(x.reason) + '</p>' + (j.balance ? '<p class="muted">Paid leave left this quarter: <b>' + fmtN(j.balance.left) + '</b>' + (j.balance.probation ? ' (probation – leave is unpaid)' : '') + '</p>' : '') +
+    $('#dc').innerHTML = '<p><b>' + esc(x.name) + '</b></p><p>' + reqLine(x) + '</p><p class="muted">' + esc(x.reason) + '</p>' + (j.balance ? '<p class="muted">Leave balance: <b>' + fmtN(j.balance.left) + '</b>' + (j.balance.probation ? ' (probation)' : '') + ' – days beyond the balance are unpaid.</p>' : '') +
       (x.status !== 'Pending' ? '<p>' + stChip(x.status) + ' by ' + esc(x.decidedBy) + '</p>' :
       '<label>Comment (optional)</label><input id="dcC"><div class="row" style="margin-top:10px"><button class="btn bad" id="dcNo">✖ Reject</button><button class="btn ok" id="dcYes">✔ Approve</button></div><div class="err" id="dcE"></div>');
     var send = function (dec, b) { busy(b, true); api('decideLink', { d: tok, a: dec, comment: $('#dcC').value }).then(function (r) {
@@ -379,12 +418,13 @@ function renderProfile() {
     '<label>Colour</label><div class="swatches">' + cols.map(function (c) { return '<button data-c="' + c + '" style="background:' + c + '" class="' + ((p.accent || '#00058A') === c ? 'on' : '') + '" aria-label="' + c + '"></button>'; }).join('') + '</div>' +
     '<label style="display:flex;align-items:center;gap:8px;margin-top:12px"><input type="checkbox" id="pHide" style="width:auto"' + (p.hideSalary ? ' checked' : '') + '> Hide salary figures on my screens</label>' +
     '<button class="btn" style="width:100%;margin-top:12px" id="pSave">Save</button></div>' +
-    '<div class="card"><h3>📲 Install on this phone</h3><p class="muted">Android (Chrome): menu ⋮ → Install app. iPhone (Safari): Share ⬆ → Add to Home Screen. You stay signed in until you sign out.</p></div>' +
+    '<div class="card"><h3>📲 Add the app to this phone</h3><p class="muted">Android (Chrome): menu ⋮ → Install app / Add to Home screen. iPhone (Safari): Share ⬆ → Add to Home Screen. The JVG icon then opens the app directly.</p>' + (installBtn() ? '<button class="btn" id="pInst" style="width:100%">Install JVG Attendance</button>' : '') + '</div>' +
     '<button class="btn bad" style="width:100%" id="pOut">Sign out of this device</button>';
   var acc = p.accent || '#00058A';
   Array.prototype.forEach.call(view.querySelectorAll('.swatches button'), function (b) { b.onclick = function () { acc = b.dataset.c; setAccent(acc); Array.prototype.forEach.call(view.querySelectorAll('.swatches button'), function (x) { x.classList.toggle('on', x === b); }); }; });
   $('#pSave').onclick = function () { var b = this; busy(b, true); api('prefs', { prefs: { accent: acc, nick: $('#pNick').value.trim(), hideSalary: $('#pHide').checked } }).then(function () { toast('Saved'); loadMe().then(function () { go('home'); }); }).catch(function (e) { busy(b, false); toast(e.message); }); };
   $('#pOut').onclick = function () { if (confirm('Sign out of this device?')) signOut(); };
+  var pi = $('#pInst'); if (pi) pi.onclick = doInstall;
   Array.prototype.forEach.call($('#tabs').children, function (b) { b.classList.remove('on'); });
 }
 
@@ -417,29 +457,42 @@ function adPeople(el) {
     var draw = function () { var q = $('#ppQ').value.toLowerCase();
       $('#ppL').innerHTML = list.filter(function (e) { return !q || (e.name + ' ' + e.id + ' ' + e.team + ' ' + e.email).toLowerCase().indexOf(q) > -1; }).map(function (e) {
         return '<div class="item" data-id="' + esc(e.id) + '" style="cursor:pointer"><div class="top"><span><b>' + esc(e.name) + '</b> <span class="muted">' + esc(e.id) + '</span></span><span class="chip ' + (e.status === 'Active' ? 'ok' : e.status === 'Pending' ? 'warn' : 'bad') + '">' + esc(e.status) + '</span></div>' +
-          '<div class="muted">' + esc([e.team, e.desig, e.role].filter(Boolean).join(' · ')) + (e.ctc ? ' · CTC ' + rupee(e.ctc) : ' · <span style="color:var(--warn)">no CTC</span>') + (e.doj ? '' : ' · <span style="color:var(--warn)">no joining date</span>') + '</div></div>'; }).join('');
+          '<div class="muted">' + esc([e.team, e.desig, e.role].filter(Boolean).join(' · ')) + (e.structure.gross ? ' · ' + rupee(e.structure.gross) + (e.payType === 'Stipend' ? ' stipend' : '') : ' · <span style="color:var(--warn)">no salary</span>') + (e.email ? '' : ' · <span style="color:var(--warn)">no e-mail</span>') + (e.doj ? '' : ' · <span style="color:var(--warn)">no joining date</span>') + '</div></div>'; }).join('');
       Array.prototype.forEach.call($('#ppL').children, function (r) { r.onclick = function () { empForm(S.emps.filter(function (x) { return x.id === r.dataset.id; })[0]); }; }); };
     $('#ppQ').oninput = draw; $('#ppAdd').onclick = function () { empForm(null); }; draw();
   }).catch(fail(el));
 }
 function empForm(e) {
-  var n = !e; e = e || { status: 'Active', role: 'Employee' };
+  var n = !e; e = e || { status: 'Active', role: 'Employee', epf: 'Yes', esi: 'Auto', payType: 'Salary' };
   var opt = function (arr, v) { return arr.map(function (x) { var val = Array.isArray(x) ? x[0] : x, lab = Array.isArray(x) ? x[1] : x; return '<option value="' + esc(val) + '"' + (String(val) === String(v || '') ? ' selected' : '') + '>' + esc(lab) + '</option>'; }).join(''); };
-  var mgrs = [['', '— MD (default) —']].concat(S.emps.filter(function (x) { return x.status === 'Active' && x.id !== e.id; }).map(function (x) { return [x.email, x.name + ' (' + x.team + ')']; }));
-  sheet('<h3>' + (n ? 'Add employee' : esc(e.name)) + (e.status === 'Pending' ? ' <span class="chip warn">waiting approval</span>' : '') + '</h3>' +
-    (n ? '<label>E-mail (login) *</label><input id="eEmail" type="email"><label>Employee ID (empty = automatic)</label><input id="eNewId">' : '<p class="muted">' + esc(e.id) + ' · ' + esc(e.email) + '</p>') +
-    '<label>Full name *</label><input id="eName" value="' + esc(e.name || '') + '"><label>Mobile</label><input id="ePhone" inputmode="numeric" maxlength="10" value="' + esc(e.phone || '') + '">' +
-    '<div class="row"><div><label>Team</label><select id="eTeam">' + opt([''].concat(S.teams), e.team) + '</select></div><div><label>Designation</label><input id="eDesig" value="' + esc(e.desig || '') + '"></div></div>' +
+  var mgrs = [['', '— MD (default) —']].concat(S.emps.filter(function (x) { return x.status === 'Active' && x.id !== e.id && x.email; }).map(function (x) { return [x.email, x.name + ' (' + (x.team || '—') + ')']; }));
+  var inp = function (id, lab, v, t) { return '<div><label>' + lab + '</label><input id="' + id + '"' + (t ? ' type="' + t + '"' : '') + ' value="' + esc(v === undefined || v === null ? '' : v) + '"></div>'; };
+  sheet('<h3>' + (n ? 'Add employee' : esc(e.name) + ' <span class="muted">' + esc(e.id) + '</span>') + (e.status === 'Pending' ? ' <span class="chip warn">waiting approval</span>' : '') + '</h3>' +
+    (n ? '<div class="row">' + inp('eNewId', 'Employee code (empty = automatic)', '') + '</div>' : '') +
+    '<div class="row">' + inp('eName', 'Full name *', e.name) + inp('eEmail', 'E-mail (login)', e.email, 'email') + '</div>' +
+    '<div class="row">' + inp('ePhone', 'Mobile', e.phone, 'tel') + '<div><label>Team</label><select id="eTeam">' + opt([''].concat(S.teams), e.team) + '</select></div></div>' +
+    '<div class="row">' + inp('eDesig', 'Designation', e.desig) + inp('eLoc', 'Location', e.loc) + '</div>' +
     '<label>Reports to (approves leave / OD / regularisation)</label><select id="eMgr">' + opt(mgrs, e.mgr) + '</select>' +
-    '<div class="row"><div><label>Date of joining</label><input type="date" id="eDoj" value="' + esc(e.doj || '') + '"></div><div><label>Monthly CTC (₹)</label><input id="eCtc" type="number" inputmode="numeric" value="' + esc(e.ctc || '') + '"></div></div>' +
-    '<div class="row"><div><label>Status</label><select id="eSt">' + opt(['Active', 'Pending', 'Left', 'Blocked'], e.status) + '</select></div><div><label>Role</label><select id="eRole">' + opt(['Employee', 'Manager', 'Admin', 'MD'], e.role) + '</select></div></div>' +
-    '<label>Date of exit (if left)</label><input type="date" id="eExit" value="' + esc(e.exit || '') + '"><label>Notes</label><input id="eNotes" value="' + esc(e.notes || '') + '">' +
+    '<div class="row">' + inp('eDoj', 'Date of joining', e.doj, 'date') + '<div><label>Status</label><select id="eSt">' + opt(['Active', 'Pending', 'Left', 'Blocked'], e.status) + '</select></div><div><label>Role</label><select id="eRole">' + opt(['Employee', 'Manager', 'Admin', 'MD'], e.role) + '</select></div></div>' +
+    '<h3 style="margin:16px 0 4px">💰 Salary (monthly, fixed)</h3><p class="muted" style="margin:0">Type the breakup as in the salary sheet – or only the monthly gross and the system splits it (Basic 50 %, HRA 50 % of Basic, Conveyance 1,600, Medical 1,500, rest Special allowance).</p>' +
+    '<div class="row">' + inp('eBasic', 'Basic', e.basic, 'number') + inp('eHra', 'HRA', e.hra, 'number') + inp('eConv', 'Conveyance', e.conv, 'number') + '</div>' +
+    '<div class="row">' + inp('eMed', 'Medical', e.med, 'number') + inp('eSpl', 'Special allowance', e.spl, 'number') + inp('eCtc', 'or Monthly gross', e.ctc, 'number') + '</div>' +
+    '<p class="muted" id="eGross"></p>' +
+    '<div class="row"><div><label>Pay type</label><select id="ePay">' + opt(['Salary', 'Stipend'], e.payType) + '</select></div><div><label>EPF</label><select id="eEpf">' + opt(['Yes', 'No'], e.epf) + '</select></div><div><label>ESIC</label><select id="eEsi">' + opt([['Auto', 'Auto (Basic ≤ 21,000)'], ['No', 'No']], e.esi) + '</select></div></div>' +
+    '<div class="row">' + inp('ePan', 'PAN', e.pan) + inp('eUan', 'UAN', e.uan) + inp('eEsic', 'ESIC IP', e.esic) + '</div>' +
+    '<h3 style="margin:16px 0 4px">🌴 Leave</h3><div class="row">' + inp('eLo', 'Opening leave balance', e.leaveOpen, 'number') + inp('eLm', 'as at the start of (month)', e.openMonth, 'month') + '</div>' +
     (e.probationEnds ? '<p class="muted">Probation ends ' + fmtD(e.probationEnds) + '.</p>' : '') +
+    '<div class="row">' + inp('eExit', 'Date of exit (if left)', e.exit, 'date') + inp('eNotes', 'Notes', e.notes) + '</div>' +
     '<div class="err" id="eErr"></div><div class="row" style="margin-top:8px"><button class="btn sec" id="eNo">Close</button><button class="btn ' + (e.status === 'Pending' ? 'ok' : '') + '" id="eGo">' + (e.status === 'Pending' ? 'Approve & save' : 'Save') + '</button></div>');
+  var gsum = function () { var t = ['eBasic', 'eHra', 'eConv', 'eMed', 'eSpl'].reduce(function (s, id) { return s + (Number($('#' + id).value) || 0); }, 0);
+    $('#eGross').innerHTML = t ? 'Fixed monthly gross: <b>' + rupee(t) + '</b>' : (Number($('#eCtc').value) ? 'Gross ' + rupee($('#eCtc').value) + ' – split automatically.' : 'No salary set yet.'); };
+  ['eBasic', 'eHra', 'eConv', 'eMed', 'eSpl', 'eCtc'].forEach(function (id) { $('#' + id).oninput = gsum; }); gsum();
   $('#eNo').onclick = closeSheet;
   $('#eGo').onclick = function () {
-    var b = this, f = { id: n ? '' : e.id, email: n ? $('#eEmail').value : e.email, newId: n ? $('#eNewId').value : '', name: $('#eName').value, phone: $('#ePhone').value, team: $('#eTeam').value, desig: $('#eDesig').value,
-      mgr: $('#eMgr').value, doj: $('#eDoj').value, ctc: $('#eCtc').value, status: e.status === 'Pending' && $('#eSt').value === 'Pending' ? 'Active' : $('#eSt').value, role: $('#eRole').value, exit: $('#eExit').value, notes: $('#eNotes').value };
+    var b = this, v = function (id) { return $('#' + id).value; };
+    var f = { id: n ? '' : e.id, email: v('eEmail'), newId: n ? v('eNewId') : '', name: v('eName'), phone: v('ePhone'), team: v('eTeam'), desig: v('eDesig'), loc: v('eLoc'), mgr: v('eMgr'), doj: v('eDoj'),
+      status: e.status === 'Pending' && v('eSt') === 'Pending' ? 'Active' : v('eSt'), role: v('eRole'), basic: v('eBasic'), hra: v('eHra'), conv: v('eConv'), med: v('eMed'), spl: v('eSpl'), ctc: v('eCtc'),
+      payType: v('ePay'), epf: v('eEpf'), esi: v('eEsi'), pan: v('ePan'), uan: v('eUan'), esic: v('eEsic'), leaveOpen: v('eLo'), openMonth: v('eLm'), exit: v('eExit'), notes: v('eNotes') };
     if (f.status === 'Active' && !f.doj && !confirm('No date of joining – probation and leave credit cannot be worked out. Save anyway?')) return;
     busy(b, true); api('admSaveEmp', { emp: f }).then(function () { closeSheet(); toast('Saved'); renderAdmin('people'); }).catch(function (x) { busy(b, false); $('#eErr').textContent = x.message; });
   };
@@ -449,31 +502,37 @@ function adPayroll(el, month) {
   if (!month) { var d = new Date(); month = d.getDate() <= 10 ? shiftMonth(ymd(d).slice(0, 7), -1) : ymd(d).slice(0, 7); }
   api('admPayroll', { month: month }).then(function (j) {
     S.pay = j;
+    var cell = function (id, k, v) { return '<td><input type="number" min="0" data-k="' + k + '" data-id="' + esc(id) + '" value="' + (v || 0) + '"></td>'; };
     el.innerHTML = '<div class="card"><div class="row" style="align-items:end"><div><label>Month</label><select id="prM">' + monthOpts(12) + '</select></div><button class="btn sec" id="prX" style="flex:0 0 auto">⬇ Excel</button></div>' +
-      '<p class="muted">' + (j.finalised ? '✅ Finalised. Change the advances and finalise again if needed.' : j.complete ? 'Month complete – check the muster, decide the advances, then finalise.' : '⏳ Month in progress – figures are provisional.') + '</p></div>' +
+      '<p class="muted">' + (j.finalised ? '✅ Finalised. You can change the figures and finalise again.' : j.complete ? 'Month complete – check the muster, enter TDS / incentive / other deductions, decide the advances, then finalise.' : '⏳ Month in progress – figures are provisional.') + '</p></div>' +
       '<div class="grid-wrap"><table class="grid"><thead><tr><th class="nm">Name</th>' + j.days.map(function (d) { return '<th style="' + (d.w === 0 ? 'color:#aaa' : '') + '">' + d.n + '<br><small>' + DOW[d.w][0] + '</small></th>'; }).join('') +
-      '<th>P</th><th>½</th><th>L</th><th>LOP</th><th>A</th><th>Late</th><th>Cut</th><th>Paid days</th><th>CTC</th><th>Gross</th><th>Ded.</th><th>Advance due</th><th>Recover now</th><th>Net</th></tr></thead><tbody>' +
-      j.rows.map(function (r) {
-        var rec = r.final ? r.final.advance : r.advSuggest;
+      '<th>Present</th><th>Absent</th><th>WO</th><th>Hol.</th><th>Leave</th><th>LOP</th><th>Lates</th><th>Late adj.</th><th>Pay days</th><th>Leave OP</th><th>+ADD</th><th>−Availed</th><th>Closing</th>' +
+      '<th>Fixed gross</th><th>Earned gross</th><th>EPF</th><th>ESIC</th><th>PT</th><th>TDS</th><th>Other ded.</th><th>Incentive</th><th>Advance due</th><th>Recover now</th><th>Net pay</th></tr></thead><tbody>' +
+      j.rows.map(function (r) { var t = r.t;
         return '<tr><td class="nm"><b>' + esc(r.name) + '</b><br><small class="muted">' + esc(r.id) + '</small></td>' + r.codes.map(function (c) { return '<td class="' + codeCls(c) + '">' + esc(c) + '</td>'; }).join('') +
-          '<td>' + r.t.present + '</td><td>' + r.t.half + '</td><td>' + fmtN(r.t.paidLeave) + '</td><td>' + fmtN(r.t.lop) + '</td><td>' + fmtN(r.t.absent) + '</td><td>' + r.t.lates + '</td><td>' + fmtN(r.t.lateCut) + '</td><td><b>' + fmtN(r.t.paidDays) + '</b></td>' +
-          '<td>' + (r.ctc ? rupee(r.ctc) : '<span style="color:var(--warn)">—</span>') + '</td><td>' + rupee(r.gross) + '</td><td>' + rupee(r.deductions) + '</td><td>' + (r.advBal ? rupee(r.advBal) + '<br><small class="muted">' + esc(r.advPlan) + '</small>' : '—') + '</td>' +
-          '<td>' + (r.advBal || (r.final && r.final.advance) ? '<input type="number" min="0" data-rec="' + esc(r.id) + '" data-g="' + (r.gross - r.deductions) + '" value="' + (rec || 0) + '"><br><small><a href="#" class="lnk" data-full="' + esc(r.id) + '" data-b="' + r.advBal + '">full</a> · <a href="#" class="lnk" data-zero="' + esc(r.id) + '">none</a></small>' : '—') + '</td>' +
-          '<td><b data-net="' + esc(r.id) + '">' + rupee(r.gross - r.deductions - (rec || 0)) + '</b></td></tr>';
+          '<td>' + fmtN(t.worked) + '</td><td>' + fmtN(t.absent) + '</td><td>' + t.wo + '</td><td>' + t.hol + '</td><td>' + fmtN(t.paidLeave) + '</td><td>' + fmtN(t.lop) + '</td><td>' + t.lates + '</td><td>' + fmtN(t.lateCut) + '</td><td><b>' + fmtN(t.paidDays) + '</b></td>' +
+          '<td>' + fmtN(t.leaveOp) + '</td><td>' + fmtN(t.leaveAdd) + '</td><td>' + fmtN(t.leaveUsed) + '</td><td>' + fmtN(t.leaveClose) + '</td>' +
+          '<td>' + (r.fixed ? rupee(r.fixed) : '<span style="color:var(--warn)">—</span>') + '</td><td>' + rupee(r.gross) + '</td><td>' + rupee(r.epf) + '</td><td>' + rupee(r.esi) + '</td><td>' + rupee(r.pt) + '</td>' +
+          cell(r.id, 'tds', r.tds) + cell(r.id, 'other', r.other) + cell(r.id, 'incentive', r.incentive) +
+          '<td>' + (r.advBal ? rupee(r.advBal) + '<br><small class="muted">' + esc(r.advPlan) + '</small>' : '—') + '</td>' +
+          (r.advBal ? '<td><input type="number" min="0" data-k="advance" data-id="' + esc(r.id) + '" value="' + (r.advance || 0) + '"><br><small><a href="#" class="lnk" data-full="' + esc(r.id) + '" data-b="' + r.advBal + '">full</a> · <a href="#" class="lnk" data-zero="' + esc(r.id) + '">none</a></small></td>' : '<td>—</td>') +
+          '<td><b data-net="' + esc(r.id) + '"></b></td></tr>';
       }).join('') + '</tbody></table></div>' +
-      '<div class="card" style="margin-top:12px"><p class="muted">Codes: P present · ½P half day · A absent · L paid leave · LOP unpaid leave · OD on duty · WO weekly off · H holiday. Gross = CTC × paid days ÷ days in month.</p>' +
+      '<div class="card" style="margin-top:12px"><p class="muted">Codes: P present · P/A half day · A absent · L paid leave · LOP unpaid leave · OD on duty · WO weekly off · H holiday. Each salary component × pay days ÷ ' + j.dim + '; EPF 12 % of earned Basic (max 3,000); ESIC 0.75 % when Basic ≤ 21,000; PT 0 / 150 / 200. Late adjustments come from the leave balance first.</p>' +
       '<button class="btn ok" style="width:100%" id="prFin"' + (j.complete ? '' : ' disabled') + '>' + (j.finalised ? 'Finalise again' : 'Finalise payroll for ' + esc(j.label)) + '</button>' + (j.complete ? '' : '<p class="muted">You can finalise after the month ends.</p>') + '</div>';
     $('#prM').value = j.month; $('#prM').onchange = function () { el.innerHTML = '<div class="card"><p class="muted">Loading…</p></div>'; adPayroll(el, this.value); };
-    var upd = function (inp) { var g = Number(inp.dataset.g), v = Math.min(Math.max(0, Number(inp.value) || 0), g); view.querySelector('[data-net="' + inp.dataset.rec + '"]').textContent = rupee(g - v); };
-    Array.prototype.forEach.call(el.querySelectorAll('[data-rec]'), function (i) { i.oninput = function () { upd(i); }; });
-    Array.prototype.forEach.call(el.querySelectorAll('[data-full]'), function (a) { a.onclick = function (ev) { ev.preventDefault(); var i = el.querySelector('[data-rec="' + a.dataset.full + '"]'); i.value = Math.min(Number(a.dataset.b), Number(i.dataset.g)); upd(i); }; });
-    Array.prototype.forEach.call(el.querySelectorAll('[data-zero]'), function (a) { a.onclick = function (ev) { ev.preventDefault(); var i = el.querySelector('[data-rec="' + a.dataset.zero + '"]'); i.value = 0; upd(i); }; });
-    $('#prX').onclick = function () { downloadXlsx('Muster ' + j.label, ['Emp ID', 'Name'].concat(j.days.map(function (d) { return String(d.n); })).concat(['Present', 'Half days', 'Paid leave', 'LOP', 'Absent', 'Lates', 'Late cut', 'Paid days', 'CTC', 'Gross', 'Deductions', 'Advance', 'Net']),
-      j.rows.map(function (r) { var i = el.querySelector('[data-rec="' + r.id + '"]'), a = i ? Number(i.value) || 0 : 0; return [r.id, r.name].concat(r.codes).concat([r.t.present, r.t.half, r.t.paidLeave, r.t.lop, r.t.absent, r.t.lates, r.t.lateCut, r.t.paidDays, r.ctc, r.gross, r.deductions, a, r.gross - r.deductions - a]); })); };
+    var val = function (id, k) { var i = el.querySelector('[data-id="' + id + '"][data-k="' + k + '"]'); return i ? Math.max(0, Number(i.value) || 0) : 0; };
+    var net = function (r) { var before = r.gross - r.epf - r.esi - r.pt - val(r.id, 'tds') - val(r.id, 'other') + val(r.id, 'incentive'); return before - Math.min(val(r.id, 'advance'), Math.max(0, before)); };
+    var upd = function () { j.rows.forEach(function (r) { el.querySelector('[data-net="' + r.id + '"]').textContent = rupee(net(r)); }); };
+    Array.prototype.forEach.call(el.querySelectorAll('input[data-k]'), function (i) { i.oninput = upd; }); upd();
+    Array.prototype.forEach.call(el.querySelectorAll('[data-full]'), function (a) { a.onclick = function (ev) { ev.preventDefault(); el.querySelector('[data-id="' + a.dataset.full + '"][data-k="advance"]').value = a.dataset.b; upd(); }; });
+    Array.prototype.forEach.call(el.querySelectorAll('[data-zero]'), function (a) { a.onclick = function (ev) { ev.preventDefault(); el.querySelector('[data-id="' + a.dataset.zero + '"][data-k="advance"]').value = 0; upd(); }; });
+    $('#prX').onclick = function () {
+      api('admReport', { type: 'muster', month: j.month, from: j.month + '-01', to: j.month + '-28', empId: 'all' }).then(function (x) { downloadXlsx(x.title, x.head, x.rows); }).catch(function (e) { toast(e.message); }); };
     $('#prFin').onclick = function () {
-      var b = this, rec = {}; Array.prototype.forEach.call(el.querySelectorAll('[data-rec]'), function (i) { rec[i.dataset.rec] = Number(i.value) || 0; });
+      var b = this, adj = {}; j.rows.forEach(function (r) { adj[r.id] = { tds: val(r.id, 'tds'), other: val(r.id, 'other'), incentive: val(r.id, 'incentive'), advance: val(r.id, 'advance') }; });
       if (!confirm('Finalise the payroll for ' + j.label + '? Advance recoveries will be applied and payslips will use these figures.')) return;
-      busy(b, true, 'Finalising…'); api('admFinalize', { month: j.month, recover: rec }).then(function (r) { toast('Finalised for ' + r.count + ' people'); adPayroll(el, j.month); }).catch(function (e) { busy(b, false); toast(e.message, 5000); });
+      busy(b, true, 'Finalising…'); api('admFinalize', { month: j.month, adj: adj }).then(function (r) { toast('Finalised for ' + r.count + ' people'); adPayroll(el, j.month); }).catch(function (e) { busy(b, false); toast(e.message, 5000); });
     };
   }).catch(fail(el));
 }
@@ -495,7 +554,7 @@ function adReports(el) {
   var go2 = function (emps) {
     var d = new Date(), first = ymd(new Date(d.getFullYear(), d.getMonth(), 1));
     el.innerHTML = '<div class="card"><h3>⬇ Download a report</h3><label>Report</label><select id="rpT">' +
-      [['muster', 'Monthly muster (days across, P / A …, paid days, net salary)'], ['daily', 'Daily attendance (one row per person per day)'], ['punches', 'Time & location log'], ['leaves', 'Leave register'], ['regularise', 'Regularisations'], ['od', 'On duty (OD)'],
+      [['muster', 'Monthly attendance & salary sheet (days across, P / A …, pay days, leave OP / closing, salary)'], ['daily', 'Daily attendance (one row per person per day)'], ['punches', 'Time & location log'], ['leaves', 'Leave register'], ['regularise', 'Regularisations'], ['od', 'On duty (OD)'],
        ['requests', 'All requests'], ['balance', 'Leave balance'], ['payroll', 'Finalised payroll'], ['advances', 'Advances'], ['employees', 'Employee list']].map(function (x) { return '<option value="' + x[0] + '">' + x[1] + '</option>'; }).join('') + '</select>' +
       '<div id="rpMonth"><label>Month</label><select id="rpM">' + monthOpts(12) + '</select></div><div class="row" id="rpRange" hidden><div><label>From</label><input type="date" id="rpF" value="' + first + '"></div><div><label>To</label><input type="date" id="rpTo" value="' + ymd(d) + '"></div></div>' +
       '<label>Employee</label><select id="rpE"><option value="all">Everyone</option>' + emps.map(function (e) { return '<option value="' + esc(e.id) + '">' + esc(e.name) + '</option>'; }).join('') + '</select>' +
