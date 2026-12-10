@@ -33,25 +33,35 @@ function device() { var u = navigator.userAgent; var m = /\(([^)]+)\)/.exec(u); 
 function hideSplash(msg) { var s = $('#splash'); if (msg) { $('#splashMsg').textContent = msg; return; } s.style.opacity = 0; setTimeout(function () { s.style.display = 'none'; }, 300); }
 function setAccent(c) { document.documentElement.style.setProperty('--acc', c || '#00058A'); document.documentElement.style.setProperty('--acc2', (c || '#00058A') + '18'); var m = $('meta[name=theme-color]'); if (m) m.content = c || '#00058A'; }
 
-/* ---------------- install as an app (home-screen icon) */
-var deferredInstall = null, isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent), standalone = (window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true;
-window.addEventListener('beforeinstallprompt', function (e) { e.preventDefault(); deferredInstall = e; showInstallBar(); });
-function installBtn() { return !standalone && (deferredInstall || isIOS); }
+/* ---------------- install as an app (home-screen icon) – the bar shows whenever the page is opened in a browser */
+var deferredInstall = null, UA = navigator.userAgent, isIOS = /iphone|ipad|ipod/i.test(UA) || (/Macintosh/.test(UA) && navigator.maxTouchPoints > 1),
+  isAndroid = /android/i.test(UA), inApp = /FBAN|FBAV|Instagram|Line\/|WhatsApp|GSA\/|; wv\)|LinkedInApp|Snapchat/i.test(UA),
+  standalone = (window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true;
+window.addEventListener('beforeinstallprompt', function (e) { e.preventDefault(); deferredInstall = e; showInstallBar(true); });
+window.addEventListener('appinstalled', function () { deferredInstall = null; var b = $('#instBar'); if (b) b.remove(); toast('✔ JVG Attendance added to your home screen'); });
+function installBtn() { return !standalone; }
 function doInstall() {
-  if (deferredInstall) { deferredInstall.prompt(); deferredInstall.userChoice.then(function () { deferredInstall = null; var b = $('#instBar'); if (b) b.remove(); }); return; }
-  if (isIOS) { sheet('<h3>📲 Add JVG Attendance to your home screen</h3><ol style="line-height:1.9;padding-left:20px"><li>Open this page in <b>Safari</b>.</li><li>Tap the <b>Share</b> button ⬆ at the bottom.</li><li>Scroll and tap <b>Add to Home Screen</b>, then <b>Add</b>.</li></ol><p class="muted">The JVG icon with the green tick appears on your home screen.</p><button class="btn" style="width:100%" id="iOk">OK</button>'); $('#iOk').onclick = closeSheet; }
+  if (deferredInstall) { deferredInstall.prompt(); deferredInstall.userChoice.then(function (c) { if (c && c.outcome === 'accepted') { var b = $('#instBar'); if (b) b.remove(); } deferredInstall = null; }); return; }
+  var steps = inApp ? '<li>This page is open inside another app (WhatsApp, Gmail…). Tap <b>⋮</b> or <b>⋯</b> and choose <b>Open in Chrome</b>' + (isIOS ? ' / <b>Open in Safari</b>' : '') + '.</li><li>Then follow the steps shown there.</li>'
+    : isIOS ? '<li>Open this page in <b>Safari</b>.</li><li>Tap the <b>Share</b> button ⬆ at the bottom.</li><li>Tap <b>Add to Home Screen</b>, then <b>Add</b>.</li>'
+    : isAndroid ? '<li>Open this page in <b>Chrome</b> (not incognito).</li><li>Tap the menu <b>⋮</b> at the top right.</li><li>Tap <b>Install app</b> or <b>Add to Home screen</b>, then <b>Install</b>.</li>'
+    : '<li>Use <b>Chrome</b> or <b>Edge</b> in a normal window (not incognito).</li><li>Click the <b>install icon</b> ⊕ at the right end of the address bar – or menu <b>⋮</b> → <b>Cast, save and share</b> → <b>Install page as app</b>.</li><li>Click <b>Install</b>.</li>';
+  sheet('<h3>📲 Add JVG Attendance to your ' + (isIOS || isAndroid ? 'home screen' : 'computer') + '</h3><ol style="line-height:1.9;padding-left:20px">' + steps + '</ol><p class="muted">The JVG icon with the green tick then opens the app directly.</p><button class="btn" style="width:100%" id="iOk">OK</button>');
+  $('#iOk').onclick = closeSheet;
 }
-function showInstallBar() {
-  if (!installBtn() || $('#instBar') || store.get('jvgNoInst') === '1') return;
-  var b = document.createElement('div'); b.id = 'instBar';
-  b.innerHTML = '<img src="icon-192.png" alt=""><div><b>Get the JVG Attendance app</b><span>Add the icon to your home screen</span></div><button id="instGo">Install</button><button id="instX" aria-label="Close">✕</button>';
-  document.body.appendChild(b); $('#instGo').onclick = doInstall; $('#instX').onclick = function () { store.set('jvgNoInst', '1'); b.remove(); };
+function showInstallBar(force) {
+  if (standalone) return;
+  var until = Number(store.get('jvgNoInstUntil') || 0); if (!force && until > Date.now()) return;
+  var b = $('#instBar');
+  if (!b) { b = document.createElement('div'); b.id = 'instBar'; document.body.appendChild(b); }
+  b.innerHTML = '<img src="icon-192.png" alt=""><div><b>Get the JVG Attendance app</b><span>' + (inApp ? 'Open in Chrome / Safari to install' : 'Add the icon to your ' + (isIOS || isAndroid ? 'home screen' : 'computer')) + '</span></div><button id="instGo">Install</button><button id="instX" aria-label="Close">✕</button>';
+  $('#instGo').onclick = doInstall; $('#instX').onclick = function () { store.set('jvgNoInstUntil', String(Date.now() + 2 * 86400000)); b.remove(); };
 }
 
 /* ---------------- start */
 function start() {
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(function () { });
-  if (isIOS) setTimeout(showInstallBar, 2500);
+  setTimeout(function () { showInstallBar(false); }, 1500);
   var q = new URLSearchParams(location.search);
   if (q.get('d')) return renderDecision(q.get('d'), q.get('a'));
   S.token = store.get('jvgTok');
@@ -418,7 +428,7 @@ function renderProfile() {
     '<label>Colour</label><div class="swatches">' + cols.map(function (c) { return '<button data-c="' + c + '" style="background:' + c + '" class="' + ((p.accent || '#00058A') === c ? 'on' : '') + '" aria-label="' + c + '"></button>'; }).join('') + '</div>' +
     '<label style="display:flex;align-items:center;gap:8px;margin-top:12px"><input type="checkbox" id="pHide" style="width:auto"' + (p.hideSalary ? ' checked' : '') + '> Hide salary figures on my screens</label>' +
     '<button class="btn" style="width:100%;margin-top:12px" id="pSave">Save</button></div>' +
-    '<div class="card"><h3>📲 Add the app to this phone</h3><p class="muted">Android (Chrome): menu ⋮ → Install app / Add to Home screen. iPhone (Safari): Share ⬆ → Add to Home Screen. The JVG icon then opens the app directly.</p>' + (installBtn() ? '<button class="btn" id="pInst" style="width:100%">Install JVG Attendance</button>' : '') + '</div>' +
+    '<div class="card"><h3>📲 Add the app to this phone</h3><p class="muted">Android (Chrome): menu ⋮ → Install app / Add to Home screen. iPhone (Safari): Share ⬆ → Add to Home Screen. The JVG icon then opens the app directly.</p>' + (installBtn() ? '<button class="btn" id="pInst" style="width:100%">Install JVG Attendance</button>' : '<p class="muted">✔ Installed – you are using the app.</p>') + '</div>' +
     '<button class="btn bad" style="width:100%" id="pOut">Sign out of this device</button>';
   var acc = p.accent || '#00058A';
   Array.prototype.forEach.call(view.querySelectorAll('.swatches button'), function (b) { b.onclick = function () { acc = b.dataset.c; setAccent(acc); Array.prototype.forEach.call(view.querySelectorAll('.swatches button'), function (x) { x.classList.toggle('on', x === b); }); }; });
