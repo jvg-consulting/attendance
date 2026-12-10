@@ -1,12 +1,10 @@
-# JVG Attendance – installable app
+# JVG Attendance
 
-This folder turns the JVG attendance link into an app with the JVG icon (home screen, no browser bar).
-Nothing private is in here – only the icon, the app name and the link. All attendance data stays in the JVG Google sheet.
+The JVG staff attendance app – check in / out with location, On Duty (OD), leave, regularisation, approvals,
+payslips, advances, monthly muster and reports. Works on any phone or laptop, in any browser.
 
-**Upload:** GitHub → repository `attendance` (Public) → Add file → Upload files → drag in everything from this folder
-(keep the `icons` folder) → Commit changes. Then Settings → Pages → Deploy from a branch → main → / (root) → Save.
+* **App (staff link):** https://jvg-consulting.github.io/attendance/
+* **Data:** the Google Sheet "JVG Attendance (HR)" in the JVG management Drive (only management has access).
+* **Only setting here:** `config.js` → the Web app URL of that sheet's Apps Script.
 
-**Staff link:** `https://<your-github-username>.github.io/attendance/`
-**Personal link (e-mail filled in):** add `?p=` and the person's code from the 🕘 Attendance tab, e.g. `…/attendance/?p=ab12cd…`
-
-If the attendance link ever changes, edit one line in `index.html` (`ATTENDANCE_URL`).
+Nothing private is stored in this repository.

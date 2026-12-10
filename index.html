@@ -5,7 +5,6 @@
 <title>JVG Attendance</title>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#00058A">
-<meta name="description" content="JVG Consulting staff attendance">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="favicon.ico" sizes="any">
 <link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
@@ -13,73 +12,20 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="JVG Attend">
-<meta name="apple-mobile-web-app-status-bar-style" content="default">
-<style>
-  html, body { margin: 0; height: 100%; background: #fff; font-family: Arial, Helvetica, sans-serif; overflow: hidden; }
-  #app { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; padding-top: env(safe-area-inset-top); box-sizing: border-box; background: #fff; }
-  #splash { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; background: #fff; transition: opacity .35s; z-index: 2; }
-  #splash img { width: 132px; height: 132px; border-radius: 30px; box-shadow: 0 6px 24px rgba(0,5,138,.15); }
-  #splash h1 { color: #00058A; font-size: 20px; margin: 18px 0 4px; }
-  #splash p { color: #666; font-size: 14px; margin: 0; }
-  .dots { margin-top: 18px; display: flex; gap: 6px; }
-  .dots i { width: 8px; height: 8px; border-radius: 50%; background: #0AAC23; animation: b 1s infinite ease-in-out; }
-  .dots i:nth-child(2) { animation-delay: .15s } .dots i:nth-child(3) { animation-delay: .3s }
-  @keyframes b { 0%, 80%, 100% { opacity: .25 } 40% { opacity: 1 } }
-  #help { display: none; margin-top: 22px; text-align: center; font-size: 14px; color: #444; padding: 0 24px; line-height: 1.5; }
-  #help a { display: inline-block; margin-top: 10px; background: #00058A; color: #fff; text-decoration: none; padding: 11px 20px; border-radius: 10px; font-weight: bold; }
-  #install { display: none; position: fixed; left: 12px; right: 12px; bottom: calc(12px + env(safe-area-inset-bottom)); z-index: 3; background: #00058A; color: #fff;
-             border-radius: 14px; padding: 12px 14px; align-items: center; gap: 12px; box-shadow: 0 6px 24px rgba(0,0,0,.25); font-size: 14px; }
-  #install img { width: 40px; height: 40px; border-radius: 10px; background: #fff; }
-  #install b { display: block; font-size: 15px; }
-  #install button { margin-left: auto; border: 0; border-radius: 9px; padding: 9px 14px; font-weight: bold; font-size: 14px; background: #0AAC23; color: #fff; }
-  #install .x { background: transparent; color: #cfd3ff; padding: 6px; margin-left: 4px; font-size: 18px; }
-</style>
+<link rel="stylesheet" href="app.css">
 </head>
 <body>
-<div id="splash">
-  <img src="icon-512.png" alt="JVG Attendance">
-  <h1>JVG Attendance</h1>
-  <p id="msg">Opening your attendance…</p>
-  <div class="dots"><i></i><i></i><i></i></div>
-  <div id="help">Taking longer than usual – check your internet.<br><a id="direct" href="#" target="_blank" rel="noopener">Open in the browser instead</a></div>
-</div>
-<iframe id="app" title="JVG Attendance" allow="geolocation; clipboard-write" referrerpolicy="no-referrer-when-downgrade"></iframe>
-<div id="install"><img src="icon-192.png" alt=""><div><b>Install JVG Attendance</b><span id="itext">Add it to your home screen – opens like an app.</span></div>
-  <button id="ibtn">Install</button><button class="x" id="iclose" aria-label="Close">✕</button></div>
-<script>
-  /* ====== the JVG attendance system (Google Apps Script web app). Change only this line if the link ever changes. ====== */
-  var ATTENDANCE_URL = 'https://script.google.com/macros/s/AKfycbxYE1ngL3M9aEE5OwwOI99MrFy4hs7ihNJGkukqs9P68gbjg_dUNNoafzbMg48FBMLj/exec?att=1';
-
-  // a personal link (…/attendance/?p=TOKEN) is passed on, so the e-mail is filled in for that person
-  var q = new URLSearchParams(location.search), p = q.get('p');
-  var src = p ? ATTENDANCE_URL.replace('att=1', 'att=' + encodeURIComponent(p)) : ATTENDANCE_URL;
-  if (p) { try { localStorage.setItem('jvgAttP', p); } catch (e) {} }
-  else { try { var sp = localStorage.getItem('jvgAttP'); if (sp) src = ATTENDANCE_URL.replace('att=1', 'att=' + encodeURIComponent(sp)); } catch (e) {} }
-  document.getElementById('direct').href = src;
-
-  var app = document.getElementById('app'), splash = document.getElementById('splash'), loaded = false;
-  app.addEventListener('load', function () { if (!navigator.onLine) { document.getElementById('help').style.display = 'block'; document.getElementById('msg').textContent = 'You are offline.'; return; } loaded = true; splash.style.opacity = 0; setTimeout(function () { splash.style.display = 'none'; }, 400); });
-  app.src = src;
-  setTimeout(function () { if (!loaded) { document.getElementById('help').style.display = 'block'; document.getElementById('msg').textContent = 'Still connecting…'; } }, 15000);
-
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(function () {});
-
-  // install banner: Android / desktop Chrome get a one-tap button; iPhone gets the Share → Add to Home Screen hint
-  var standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
-  var bar = document.getElementById('install'), deferred = null, dismissed = false;
-  try { dismissed = localStorage.getItem('jvgAttNoInstall') === '1'; } catch (e) {}
-  window.addEventListener('beforeinstallprompt', function (e) { e.preventDefault(); deferred = e; if (!standalone && !dismissed) bar.style.display = 'flex'; });
-  document.getElementById('ibtn').onclick = function () {
-    if (deferred) { deferred.prompt(); deferred.userChoice.finally(function () { bar.style.display = 'none'; deferred = null; }); }
-    else bar.style.display = 'none';
-  };
-  document.getElementById('iclose').onclick = function () { bar.style.display = 'none'; try { localStorage.setItem('jvgAttNoInstall', '1'); } catch (e) {} };
-  var ios = /iphone|ipad|ipod/i.test(navigator.userAgent);
-  if (ios && !standalone && !dismissed) {
-    document.getElementById('itext').innerHTML = 'Tap <b style="display:inline">Share ⬆</b> then <b style="display:inline">Add to Home Screen</b>.';
-    document.getElementById('ibtn').textContent = 'OK';
-    setTimeout(function () { bar.style.display = 'flex'; }, 2500);
-  }
-</script>
+<div id="splash"><img src="icon-512.png" alt=""><h1>JVG Attendance</h1><p id="splashMsg">Loading…</p></div>
+<header id="top" hidden>
+  <div class="who"><button id="avatar" class="avatar" aria-label="My profile"></button><div><b id="hello"></b><small id="today"></small></div></div>
+  <img src="icon-192.png" class="logo" alt="JVG">
+</header>
+<main id="view"></main>
+<nav id="tabs" hidden></nav>
+<div id="sheet" class="sheet" hidden><div class="sheet-card" id="sheetBody"></div></div>
+<div id="toast" role="status"></div>
+<div id="printArea"></div>
+<script src="config.js"></script>
+<script src="app.js"></script>
 </body>
 </html>
