@@ -9,7 +9,7 @@ var MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'A
 var rupee = function (n) { return '₹' + Math.round(Number(n) || 0).toLocaleString('en-IN'); };
 var fmtD = function (k) { if (!k) return ''; var p = String(k).split('-'); return Number(p[2]) + ' ' + MONTHS[Number(p[1]) - 1].slice(0, 3) + ' ' + p[0]; };
 var ymd = function (d) { return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2); };
-var TYPE = { 'IN': '✅ Checked in', 'OUT': '🔴 Checked out', 'OD-IN': '🚗 OD started', 'OD-PING': '📍 OD location', 'OD-OUT': '🏁 OD ended' };
+var TYPE = { 'IN': '✅ Checked in', 'OUT': '🔴 Checked out', 'OD-IN': '🚗 OD started', 'OD-PING': '📍 OD location', 'OD-OUT': '🏁 OD ended', 'LOC': '📍 Location' };
 
 /* ---------------- server */
 function api(action, data) {
@@ -84,6 +84,9 @@ function shell() {
   $('#today').textContent = new Date().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' });
   $('#avatar').textContent = S.me.name.split(' ').map(function (x) { return x[0]; }).slice(0, 2).join('').toUpperCase();
   $('#avatar').onclick = function () { go('profile'); };
+  var lg = $('#top .logo'); if (lg && !standalone) { lg.title = 'Install the app'; lg.style.cursor = 'pointer'; lg.onclick = doInstall;
+    if (!$('#instChip')) { var wrap = document.createElement('div'); wrap.style.display = 'flex'; wrap.style.alignItems = 'center'; lg.parentNode.insertBefore(wrap, lg);
+      var ch = document.createElement('button'); ch.id = 'instChip'; ch.textContent = '📲 Install'; ch.onclick = doInstall; wrap.appendChild(ch); wrap.appendChild(lg); } }
   var tabs = [['home', '🏠', 'Home'], ['cal', '📅', 'Calendar'], ['leave', '🌴', 'Leave'], ['pay', '💰', 'Pay']];
   if (S.data.approvals || S.me.admin || S.me.role === 'Manager') tabs.push(['appr', '✅', 'Approvals']);
   if (S.me.admin) tabs.push(['admin', '🛠', 'Admin']);
@@ -96,7 +99,7 @@ function go(t) {
   ({ home: renderHome, cal: renderCal, leave: renderLeave, pay: renderPay, appr: renderAppr, admin: renderAdmin, profile: renderProfile }[t] || renderHome)();
 }
 function signOut(silent) {
-  var t = S.token; S.token = null; store.set('jvgTok', null);
+  stopLoc(true); var t = S.token; S.token = null; store.set('jvgTok', null);
   if (t && !silent) fetch(API, { method: 'POST', body: JSON.stringify({ action: 'logout', token: t }) }).catch(function () { });
   $('#top').hidden = true; $('#tabs').hidden = true; setAccent(); renderLogin();
 }
@@ -118,8 +121,9 @@ function renderLogin(mode) {
     '<div class="err" id="lErr"></div><button class="btn" style="width:100%;margin-top:6px" id="lSend">Send me a code</button>' +
     '<div id="lCode" hidden><label>Enter the 6-digit code from your e-mail</label><input id="fCode" class="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6">' +
     '<button class="btn ok" style="width:100%;margin-top:10px" id="lVerify">' + (reg ? 'Verify & register' : 'Sign in') + '</button><p class="muted" id="lSent"></p></div></div>' +
-    '<p><a href="#" class="lnk" id="lSwitch">' + (reg ? 'Already registered? Sign in' : 'New here? Register') + '</a></p></div>';
+    '<p><a href="#" class="lnk" id="lSwitch">' + (reg ? 'Already registered? Sign in' : 'New here? Register') + '</a></p>' + (standalone ? '' : '<p><a href="#" class="lnk" id="lInst">📲 Install the app on this phone</a></p>') + '</div>';
   $('#lSwitch').onclick = function (e) { e.preventDefault(); renderLogin(reg ? '' : 'register'); };
+  if ($('#lInst')) $('#lInst').onclick = function (e) { e.preventDefault(); doInstall(); };
   if (reg) {
     var fill = function (b) { $('#fTeam').innerHTML = (b.teams || []).map(function (t) { return '<option>' + esc(t) + '</option>'; }).join('');
       $('#fMgr').innerHTML += (b.managers || []).map(function (m) { return '<option value="' + esc(m.email) + '">' + esc(m.name) + '</option>'; }).join(''); };
@@ -190,10 +194,13 @@ function renderHome() {
   var odBanner = t.state === 'od' && nextDue(t).over ? '<div class="banner bad">📍 Your OD location punch is due – tap the yellow button.</div>' : '';
   var fix = d.month.days.filter(function (x) { return x.fix && !x.t; }).slice(-5);
   var pay = d.pay, est = pay ? calcSalary(pay, pay.projected).net : 0;
+  var working = t.state === 'in' || t.state === 'od', noLoc = t.log.some(function (x) { return (x.type === 'IN' || x.type === 'OD-IN') && !x.map; });
+  var locBox = working ? '<div class="locbox' + (LOC.on ? ' on' : '') + '">' + (LOC.on ? '<span class="dotlive"></span><span>Location sharing is <b>on</b>' + (LOC.last ? ' · last ' + LOC.last : '') + '</span>'
+      : '<span>' + (noLoc ? '⚠ Your check-in has <b>no location</b>.' : 'Share your location while you are checked in.') + '</span><button class="btn small" id="bLoc">📍 Share location</button>') + '</div>' : '';
   view.innerHTML = odBanner +
     (d.myOpen ? '<div class="banner">⏳ You have ' + d.myOpen + ' request(s) waiting for approval.</div>' : '') +
     '<div class="card quote">“' + esc(d.quote) + '”</div>' +
-    '<div class="card punch"><div class="status">' + status + '</div>' + big + '<div class="sp"></div>' + sub +
+    '<div class="card punch"><div class="status">' + status + '</div>' + big + '<div class="sp"></div>' + locBox + sub +
     (t.log.length ? '<ul class="log" style="text-align:left;margin-top:12px">' + t.log.map(logLi).join('') + '</ul>' : '') + '</div>' +
     '<div class="card"><h3>' + esc(d.month.label) + ' <small>so far</small></h3><div class="tiles">' +
       tile('Present', m.present, (m.half ? m.half + ' half day(s)' : '') + (m.od ? (m.half ? ' · ' : '') + m.od + ' on OD' : '')) +
@@ -209,8 +216,43 @@ function renderHome() {
   on('bPing', function () { doPunch('OD-PING', {}, this); });
   on('bOdOut', function () { var b = this; if (confirm('End your OD for today?')) doPunch('OD-OUT', {}, b); });
   on('bOd', odForm); on('hPay', function (e) { e.preventDefault(); go('pay'); });
+  on('bLoc', function () { startLoc(this); });
+  if (!working && LOC.on) stopLoc(false);
+  if (working && !LOC.on && store.get('jvgLocOn') === '1') startLoc(null, true);
   Array.prototype.forEach.call(view.querySelectorAll('[data-fix]'), function (b) { b.onclick = function () { regForm(b.dataset.fix); }; });
 }
+/* ---------------- share location while checked in (only while the app is open – phones do not allow web apps to track in the background) */
+var LOC = { on: false, id: null, last: '', sentAt: 0, lat: null, lng: null, busy: false };
+function distM(a, b, c, d) { var R = 6371000, r = Math.PI / 180, x = (c - a) * r, y = (d - b) * r, h = Math.sin(x / 2) * Math.sin(x / 2) + Math.cos(a * r) * Math.cos(c * r) * Math.sin(y / 2) * Math.sin(y / 2); return 2 * R * Math.asin(Math.sqrt(h)); }
+function sendLoc(p, force) {
+  var c = p.coords, now = Date.now(), moved = LOC.lat === null ? Infinity : distM(LOC.lat, LOC.lng, c.latitude, c.longitude);
+  if (!force && now - LOC.sentAt < 30 * 60000 && moved < 150) return;          // every 30 min, or sooner when moved 150 m+
+  if (LOC.busy) return; LOC.busy = true;
+  api('location', { lat: c.latitude, lng: c.longitude, acc: c.accuracy, device: device() }).then(function (j) {
+    LOC.busy = false; LOC.sentAt = now; LOC.lat = c.latitude; LOC.lng = c.longitude; LOC.last = j.time || nowHM();
+    if (j.skipped) { stopLoc(false); return; }
+    if (j.fixed) toast('📍 Location added to your check-in');
+    if (j.today) S.data.today = j.today; if (S.tab === 'home') renderHome();
+  }).catch(function () { LOC.busy = false; });
+}
+function startLoc(btn, silent) {
+  if (!navigator.geolocation) { toast('This browser cannot share location.'); return; }
+  if (btn) busy(btn, true, 'Asking permission…');
+  navigator.geolocation.getCurrentPosition(function (p) {
+    LOC.on = true; store.set('jvgLocOn', '1'); sendLoc(p, true);
+    if (LOC.id === null) LOC.id = navigator.geolocation.watchPosition(function (q) { sendLoc(q, false); }, function () { }, { enableHighAccuracy: true, maximumAge: 60000, timeout: 30000 });
+    if (S.tab === 'home') renderHome();
+  }, function (e) {
+    if (btn) busy(btn, false);
+    if (silent) return;
+    sheet('<h3>📍 Location is blocked</h3><p>Please allow location for JVG Attendance:</p><ol style="line-height:1.9;padding-left:20px">' +
+      (isIOS ? '<li>iPhone <b>Settings → Privacy & Security → Location Services</b> → on.</li><li>Find <b>Safari Websites</b> (or the JVG app) → <b>While Using</b>.</li>'
+             : '<li>Switch on <b>Location</b> in your phone\'s quick settings.</li><li>In Chrome tap the <b>🔒 / ⓘ</b> next to the address → <b>Permissions → Location → Allow</b>.</li>') +
+      '<li>Come back and tap <b>📍 Share location</b> again.</li></ol><button class="btn" style="width:100%" id="lOk">OK</button>');
+    $('#lOk').onclick = closeSheet;
+  }, { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 });
+}
+function stopLoc(byUser) { if (LOC.id !== null) navigator.geolocation.clearWatch(LOC.id); LOC.id = null; LOC.on = false; if (byUser) store.set('jvgLocOn', null); }
 function odForm() {
   sheet('<h3>🚗 Start On Duty (OD)</h3><p class="muted">Use this when you work outside the office (client visit, joining formalities…). Your manager approves it within ' + S.data.rules.odWithin + ' hours. While on OD, punch your location every ' + S.data.rules.odEvery + ' hours.</p>' +
     '<label>Where are you going? *</label><input id="odPlace" placeholder="Client / site / city"><label>Purpose *</label><input id="odWhy" placeholder="e.g. Joining formalities for 3 candidates">' +
