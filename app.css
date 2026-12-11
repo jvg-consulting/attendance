@@ -86,3 +86,4 @@ main.wide{max-width:1200px}.seg.wrap{flex-wrap:wrap}.seg.wrap button{flex:1 1 40
 @keyframes lv{0%{box-shadow:0 0 0 0 rgba(10,172,35,.5)}70%{box-shadow:0 0 0 10px rgba(10,172,35,0)}100%{box-shadow:0 0 0 0 rgba(10,172,35,0)}}
 #instChip{border:1.5px solid rgba(255,255,255,.8);background:transparent;color:#fff;border-radius:10px;padding:6px 10px;font-weight:700;font-size:13px;margin-right:8px;cursor:pointer}
 header .logo{margin-left:0}
+.cal .d.perm::after{content:'';position:absolute;top:4px;right:4px;width:6px;height:6px;border-radius:50%;background:#2563EB}

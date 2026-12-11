@@ -181,6 +181,7 @@ function doPunch(kind, extra, btn) {
 function renderHome() {
   var d = S.data, t = d.today, m = d.month.t, lv = d.leave, r = d.rules, big = '', sub = '';
   var lateNow = t.in && toMin(t.in) > toMin(r.start) + (r.grace || 0);
+  var todayPerm = lateNow && ((d.month && d.month.days) || []).some(function (x) { return x.t && x.pm; });
   if (t.state === 'none') { big = '<button class="bigbtn in" id="bIn">Check in<small>' + nowHM() + '</small></button>'; sub = '<button class="btn sec small" id="bOd">🚗 On Duty (OD) instead</button>'; }
   else if (t.state === 'in') { big = '<button class="bigbtn out" id="bOut">Check out<small>in since ' + t.in + '</small></button>'; }
   else if (t.state === 'od') {
@@ -190,7 +191,7 @@ function renderHome() {
   } else { big = '<button class="bigbtn done" disabled>Done for today<small>' + (t.in || t.odSince) + ' – ' + (t.out || '') + '</small></button>'; sub = '<button class="btn sec small" id="bIn2">Check in again</button>'; }
   var status = t.state === 'none' ? 'Office starts at <b>' + esc(r.start) + '</b>' + (r.grace ? ' (+' + r.grace + ' min grace)' : '') :
     t.state === 'od' ? '<b>On duty</b> since ' + t.odSince + ' · punch your location every ' + r.odEvery + ' h' :
-    'Checked in <b>' + t.in + '</b>' + (lateNow ? ' <span class="chip warn">Late</span>' : ' <span class="chip ok">On time</span>') + (t.out ? ' · out <b>' + t.out + '</b>' : '');
+    'Checked in <b>' + t.in + '</b>' + (lateNow ? (todayPerm ? ' <span class="chip ok">Late permission</span>' : ' <span class="chip warn">Late</span>') : ' <span class="chip ok">On time</span>') + (t.out ? ' · out <b>' + t.out + '</b>' : '');
   var odBanner = t.state === 'od' && nextDue(t).over ? '<div class="banner bad">📍 Your OD location punch is due – tap the yellow button.</div>' : '';
   var fix = d.month.days.filter(function (x) { return x.fix && !x.t; }).slice(-5);
   var pay = d.pay, est = pay ? calcSalary(pay, pay.projected).net : 0;
@@ -205,6 +206,7 @@ function renderHome() {
     '<div class="card"><h3>' + esc(d.month.label) + ' <small>so far</small></h3><div class="tiles">' +
       tile('Present', m.present, (m.half ? m.half + ' half day(s)' : '') + (m.od ? (m.half ? ' · ' : '') + m.od + ' on OD' : '')) +
       tile('Late', m.lates, (r.freeLates - m.lates > 0 ? (r.freeLates - m.lates) + ' free left' : m.lateCut ? fmtN(m.lateCut) + ' day adjusted' : 'next lates cost ½ day')) +
+      (m.permN ? tile('Late permission', (m.perms || 0) + ' / ' + m.permN, Math.max(0, m.permN - (m.perms || 0)) + ' left · up to ' + (r.permMax || 90) + ' min') : '') +
       tile('Leave balance', fmtN(lv.left), lv.probation ? 'probation' : (lv.add ? '+' + lv.add + ' credited this month' : 'carried forward')) +
       tile('Absent / LOP', fmtN(m.absent + m.lop), m.lop ? fmtN(m.lop) + ' unpaid leave' : '') + '</div>' +
       (pay ? '<p class="muted" style="margin:10px 0 0">Estimated take-home this month: <b style="color:var(--ink)">' + rupee(est) + '</b> (if you attend every remaining working day) · <a href="#" class="lnk" id="hPay">calculator</a></p>' : '') + '</div>' +
@@ -287,7 +289,7 @@ document.addEventListener('visibilitychange', function () { if (document.visibil
 /* ---------------- calendar */
 var CODE = { 'P': 'Present', 'P/A': 'Half day', 'A': 'Absent', 'L': 'Paid leave', 'L/LOP': 'Leave – part unpaid', 'LOP': 'Unpaid leave', 'WO': 'Weekly off', 'H': 'Holiday', 'OD': 'On duty', '-': 'Not employed' };
 function codeCls(c) { return c === 'P/A' ? 'c-half' : c === 'L/LOP' ? 'c-LOP' : c ? 'c-' + c : 'c-none'; }
-function codeLabel(x) { return (CODE[x.c] || (x.t ? 'Today' : '—')) + (x.l ? ' · late' : ''); }
+function codeLabel(x) { return (CODE[x.c] || (x.t ? 'Today' : '—')) + (x.l ? ' · late' : '') + (x.pm ? ' · late permission' : ''); }
 function renderCal(month) {
   month = month || S.month || S.data.month.month; S.month = month;
   view.innerHTML = '<div class="card"><p class="muted">Loading ' + esc(month) + '…</p></div>';
@@ -297,11 +299,12 @@ function shiftMonth(m, n) { var p = m.split('-').map(Number), d = new Date(p[0],
 function drawCal(j) {
   var M = j.month, first = M.days[0].w, t = M.t, cells = '';
   for (var i = 0; i < first; i++) cells += '<div></div>';
-  M.days.forEach(function (x) { cells += '<div class="d ' + codeCls(x.c) + (x.t ? ' t' : '') + (x.l ? ' late' : '') + '" data-d="' + x.d + '">' + x.n + '<b>' + esc(x.c || '') + '</b></div>'; });
+  M.days.forEach(function (x) { cells += '<div class="d ' + codeCls(x.c) + (x.t ? ' t' : '') + (x.l ? ' late' : '') + (x.pm ? ' perm' : '') + '" data-d="' + x.d + '">' + x.n + '<b>' + esc(x.c || '') + '</b></div>'; });
   view.innerHTML = '<div class="card"><div class="row" style="align-items:center"><button class="btn sec small" id="cPrev" style="flex:0">‹</button><h3 style="text-align:center;margin:0">' + esc(M.label) + '</h3><button class="btn sec small" id="cNext" style="flex:0">›</button></div><div class="sp"></div>' +
     '<div class="cal">' + DOW.map(function (d) { return '<div class="h">' + d[0] + '</div>'; }).join('') + cells + '</div>' +
-    '<div class="legend">' + [['P', 'Present'], ['half', '½ day'], ['A', 'Absent'], ['L', 'Paid leave'], ['LOP', 'Unpaid'], ['OD', 'On duty'], ['WO', 'Off / holiday']].map(function (l) { return '<span class="c-' + l[0] + '">' + l[1] + '</span>'; }).join('') + '<span style="color:var(--warn)">● late</span></div></div>' +
+    '<div class="legend">' + [['P', 'Present'], ['half', '½ day'], ['A', 'Absent'], ['L', 'Paid leave'], ['LOP', 'Unpaid'], ['OD', 'On duty'], ['WO', 'Off / holiday']].map(function (l) { return '<span class="c-' + l[0] + '">' + l[1] + '</span>'; }).join('') + '<span style="color:var(--warn)">● late</span><span style="color:#2563EB">● late permission</span></div></div>' +
     '<div class="card"><h3>Month summary</h3><div class="tiles">' + tile('Present', t.present, t.half ? '+ ' + t.half + ' half day(s)' : '') + tile('Late', t.lates, t.lateCut ? fmtN(t.lateCut) + ' day adjusted' : (S.data.rules.freeLates + ' free / month')) +
+      (t.permN ? tile('Late permission', (t.perms || 0) + ' / ' + t.permN, 'up to ' + (S.data.rules.permMax || 90) + ' min · no request needed') : '') +
     tile('Paid leave', fmtN(t.paidLeave), t.lop ? fmtN(t.lop) + ' unpaid' : '') + tile('Absent', fmtN(t.absent), t.missingOut ? t.missingOut + ' without check-out' : '') + '</div>' +
     '<p class="muted" style="margin:10px 0 0">Pay days so far: <b style="color:var(--ink)">' + fmtN(t.paidDays) + '</b> of ' + M.days.length + ' · leave balance <b style="color:var(--ink)">' + fmtN(t.leaveClose) + '</b>. Weekly offs and holidays are paid; a half day (P/A) takes the other half from the leave balance.</p></div>';
   $('#cPrev').onclick = function () { renderCal(shiftMonth(M.month, -1)); };
