@@ -1,6 +1,6 @@
 // JVG Attendance – keeps the app's own files on the phone so it opens instantly (always tries the newest first).
 // Attendance data is never cached: it always comes live from the attendance sheet.
-var CACHE = 'jvg-att-v4', SHELL = ['./', './index.html', './app.js', './app.css', './config.js', './manifest.webmanifest', './icon-192.png', './icon-512.png', './apple-touch-icon.png'];
+var CACHE = 'jvg-att-v5', SHELL = ['./', './index.html', './app.js', './app.css', './config.js', './manifest.webmanifest', './icon-192.png', './icon-512.png', './apple-touch-icon.png'];
 self.addEventListener('install', function (e) { e.waitUntil(caches.open(CACHE).then(function (c) { return c.addAll(SHELL); })); self.skipWaiting(); });
 self.addEventListener('activate', function (e) {
   e.waitUntil(caches.keys().then(function (k) { return Promise.all(k.filter(function (x) { return x !== CACHE; }).map(function (x) { return caches.delete(x); })); }));

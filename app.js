@@ -483,7 +483,7 @@ function empForm(e) {
     '<div class="row">' + inp('ePhone', 'Mobile', e.phone, 'tel') + '<div><label>Team</label><select id="eTeam">' + opt([''].concat(S.teams), e.team) + '</select></div></div>' +
     '<div class="row">' + inp('eDesig', 'Designation', e.desig) + inp('eLoc', 'Location', e.loc) + '</div>' +
     '<label>Reports to (approves leave / OD / regularisation)</label><select id="eMgr">' + opt(mgrs, e.mgr) + '</select>' +
-    '<div class="row">' + inp('eDoj', 'Date of joining', e.doj, 'date') + '<div><label>Status</label><select id="eSt">' + opt(['Active', 'Pending', 'Left', 'Blocked'], e.status) + '</select></div><div><label>Role</label><select id="eRole">' + opt(['Employee', 'Manager', 'Admin', 'MD'], e.role) + '</select></div></div>' +
+    '<div class="row">' + inp('eDoj', 'Date of joining', e.doj, 'date') + '<div><label>Status</label><select id="eSt">' + opt(['Active', 'Pending', 'Left', 'Blocked'], e.status) + '</select></div><div><label>Role</label><select id="eRole">' + opt(['Employee', 'Manager', 'Admin', 'MD', 'Super Admin'], e.role) + '</select></div></div>' +
     '<h3 style="margin:16px 0 4px">💰 Salary (monthly, fixed)</h3><p class="muted" style="margin:0">Type the breakup as in the salary sheet – or only the monthly gross and the system splits it (Basic 50 %, HRA 50 % of Basic, Conveyance 1,600, Medical 1,500, rest Special allowance).</p>' +
     '<div class="row">' + inp('eBasic', 'Basic', e.basic, 'number') + inp('eHra', 'HRA', e.hra, 'number') + inp('eConv', 'Conveyance', e.conv, 'number') + '</div>' +
     '<div class="row">' + inp('eMed', 'Medical', e.med, 'number') + inp('eSpl', 'Special allowance', e.spl, 'number') + inp('eCtc', 'or Monthly gross', e.ctc, 'number') + '</div>' +
