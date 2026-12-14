@@ -180,7 +180,7 @@ function doPunch(kind, extra, btn) {
 }
 function renderHome() {
   var d = S.data, t = d.today, m = d.month.t, lv = d.leave, r = d.rules, big = '', sub = '';
-  var lateNow = t.in && toMin(t.in) > toMin(r.start) + (r.grace || 0);
+  var lateNow = !d.flex && t.in && toMin(t.in) > toMin(r.start) + (r.grace || 0);
   var todayPerm = lateNow && ((d.month && d.month.days) || []).some(function (x) { return x.t && x.pm; });
   if (t.state === 'none') { big = '<button class="bigbtn in" id="bIn">Check in<small>' + nowHM() + '</small></button>'; sub = '<button class="btn sec small" id="bOd">🚗 On Duty (OD) instead</button>'; }
   else if (t.state === 'in') { big = '<button class="bigbtn out" id="bOut">Check out<small>in since ' + t.in + '</small></button>'; }
@@ -503,12 +503,34 @@ function adToday(el) {
           (x.map ? ' · <a href="' + esc(x.map) + '" target="_blank" rel="noopener" class="lnk">map ↗</a>' : '') + '</div></div>'; }).join('') + '</div></div>';
   }).catch(fail(el));
 }
+/* joining dates + earlier accumulated leave for everyone on one screen (admins / super admins) */
+function bulkDoj(j) {
+  var list = j.list.filter(function (e) { return e.status !== 'Left'; }).sort(function (a, b) { return (a.doj ? 1 : 0) - (b.doj ? 1 : 0) || a.name.localeCompare(b.name); });
+  var tf = j.trackFrom || '';
+  sheet('<h3>🗓 Joining dates &amp; earlier leaves</h3><p class="muted">Date of joining decides probation (no paid leave for the first months) and the quarterly leave credit. ' +
+    '“Earlier leaves” = leave already accumulated before the app, as at the start of the month shown' + (tf ? ' (normally ' + esc(tf) + ')' : '') + '. Leave a box empty if not known.</p>' +
+    '<div style="max-height:55vh;overflow:auto;margin:10px -4px 0"><table class="tbl" style="width:100%;font-size:13px"><tr><th style="text-align:left">Name</th><th>Date of joining</th><th>Earlier leaves</th><th>As at</th></tr>' +
+    list.map(function (e, i) {
+      return '<tr data-id="' + esc(e.id) + '"><td><b>' + esc(e.name) + '</b><div class="muted">' + esc(e.id) + (e.team ? ' · ' + esc(e.team) : '') + '</div></td>' +
+        '<td><input type="date" class="bD" value="' + esc(e.doj || '') + '" style="min-width:140px' + (e.doj ? '' : ';border-color:var(--warn)') + '"></td>' +
+        '<td><input type="number" class="bL" min="0" max="60" step="0.5" value="' + esc(e.leaveOpen === '' || e.leaveOpen === null || e.leaveOpen === undefined ? '' : e.leaveOpen) + '" style="width:80px"></td>' +
+        '<td><input type="month" class="bM" value="' + esc(e.openMonth || tf) + '" style="min-width:130px"></td></tr>';
+    }).join('') + '</table></div><button class="btn" id="bSave" style="width:100%;margin-top:12px">Save all</button>');
+  $('#bSave').onclick = function () {
+    var rows = Array.prototype.slice.call(document.querySelectorAll('#sheetBody tr[data-id]')).map(function (tr) { return { id: tr.getAttribute('data-id'), doj: $('.bD', tr).value, leaveOpen: $('.bL', tr).value, openMonth: $('.bL', tr).value === '' ? '' : $('.bM', tr).value }; });
+    var b = this; busy(b, true, 'Saving…');
+    api('admBulkDoj', { rows: rows }).then(function (r) { closeSheet(); toast('✔ Saved ' + r.saved + ' change' + (r.saved === 1 ? '' : 's')); go('admin'); }).catch(function (e) { busy(b, false); toast(e.message, 5000); });
+  };
+}
 function adPeople(el) {
   api('admEmployees').then(function (j) {
     S.emps = j.list; S.teams = j.teams;
     var order = { Pending: 0, Active: 1, Blocked: 2, Left: 3 };
     var list = j.list.slice().sort(function (a, b) { return (order[a.status] - order[b.status]) || a.name.localeCompare(b.name); });
-    el.innerHTML = '<div class="card"><div class="row"><input id="ppQ" placeholder="Search name, ID, team…"><button class="btn" id="ppAdd" style="flex:0 0 auto">+ Add</button></div></div><div class="card"><div class="list" id="ppL"></div></div>';
+    var noDoj = j.list.filter(function (e) { return e.status === 'Active' && !e.doj; }).length;
+    el.innerHTML = '<div class="card"><div class="row"><input id="ppQ" placeholder="Search name, ID, team…"><button class="btn" id="ppAdd" style="flex:0 0 auto">+ Add</button></div>' +
+      '<button class="btn sec" id="ppBulk" style="width:100%;margin-top:10px">🗓 Joining dates &amp; earlier leaves' + (noDoj ? ' <span class="chip warn">' + noDoj + ' missing</span>' : '') + '</button></div><div class="card"><div class="list" id="ppL"></div></div>';
+    $('#ppBulk').onclick = function () { bulkDoj(j); };
     var draw = function () { var q = $('#ppQ').value.toLowerCase();
       $('#ppL').innerHTML = list.filter(function (e) { return !q || (e.name + ' ' + e.id + ' ' + e.team + ' ' + e.email).toLowerCase().indexOf(q) > -1; }).map(function (e) {
         return '<div class="item" data-id="' + esc(e.id) + '" style="cursor:pointer"><div class="top"><span><b>' + esc(e.name) + '</b> <span class="muted">' + esc(e.id) + '</span></span><span class="chip ' + (e.status === 'Active' ? 'ok' : e.status === 'Pending' ? 'warn' : 'bad') + '">' + esc(e.status) + '</span></div>' +

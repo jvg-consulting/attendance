@@ -87,3 +87,4 @@ main.wide{max-width:1200px}.seg.wrap{flex-wrap:wrap}.seg.wrap button{flex:1 1 40
 #instChip{border:1.5px solid rgba(255,255,255,.8);background:transparent;color:#fff;border-radius:10px;padding:6px 10px;font-weight:700;font-size:13px;margin-right:8px;cursor:pointer}
 header .logo{margin-left:0}
 .cal .d.perm::after{content:'';position:absolute;top:4px;right:4px;width:6px;height:6px;border-radius:50%;background:#2563EB}
+.tbl{border-collapse:collapse}.tbl th{font-size:11px;text-transform:uppercase;letter-spacing:.4px;color:var(--muted,#64748B);padding:6px;position:sticky;top:0;background:var(--card,#fff);text-align:left}.tbl td{padding:6px;border-top:1px solid rgba(100,116,139,.15);vertical-align:middle}.tbl input{padding:8px;border-radius:8px}
