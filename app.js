@@ -88,9 +88,9 @@ function shell() {
     if (!$('#instChip')) { var wrap = document.createElement('div'); wrap.style.display = 'flex'; wrap.style.alignItems = 'center'; lg.parentNode.insertBefore(wrap, lg);
       var ch = document.createElement('button'); ch.id = 'instChip'; ch.textContent = '📲 Install'; ch.onclick = doInstall; wrap.appendChild(ch); wrap.appendChild(lg); } }
   var tabs = [['home', '🏠', 'Home'], ['cal', '📅', 'Calendar'], ['leave', '🌴', 'Leave'], ['pay', '💰', 'Pay']];
-  if (S.data.approvals || S.me.admin || S.me.role === 'Manager') tabs.push(['appr', '✅', 'Approvals']);
+  if (S.data.approvals || S.data.advQueue || S.me.admin || S.me.role === 'Manager') tabs.push(['appr', '✅', 'Approvals']);
   if (S.me.admin) tabs.push(['admin', '🛠', 'Admin']);
-  $('#tabs').innerHTML = tabs.map(function (t) { return '<button data-t="' + t[0] + '"><span class="i">' + t[1] + '</span>' + t[2] + (t[0] === 'appr' && S.data.approvals ? '<span class="dot">' + S.data.approvals + '</span>' : '') + '</button>'; }).join('');
+  $('#tabs').innerHTML = tabs.map(function (t) { return '<button data-t="' + t[0] + '"><span class="i">' + t[1] + '</span>' + t[2] + (t[0] === 'appr' && (S.data.approvals || S.data.advQueue) ? '<span class="dot">' + ((S.data.approvals || 0) + (S.data.advQueue || 0)) + '</span>' : '') + '</button>'; }).join('');
   Array.prototype.forEach.call($('#tabs').children, function (b) { b.onclick = function () { go(b.dataset.t); }; });
 }
 function go(t) {
@@ -425,13 +425,14 @@ function calcSalary(p, payDays, fixedOverride) {
 function renderPay() {
   var p = S.data.pay, months = [], d = new Date(); d.setDate(1);
   for (var i = 0; i < 12; i++) { var k = d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2); if (!S.me.doj || k >= S.me.doj.slice(0, 7)) months.push(k); d.setMonth(d.getMonth() - 1); }
-  view.innerHTML = '<div class="card"><h3>💰 Salary calculator <small>– this month</small></h3>' + (p ? '<p class="muted">Fixed monthly salary <b style="color:var(--ink)">' + rupee(p.fixed.gross) + '</b>. Try what changes if you take leave, miss days or come late.</p>' :
+  view.innerHTML = advCard() + '<div class="card"><h3>💰 Salary calculator <small>– this month</small></h3>' + (p ? '<p class="muted">Fixed monthly salary <b style="color:var(--ink)">' + rupee(p.fixed.gross) + '</b>. Try what changes if you take leave, miss days or come late.</p>' :
       '<p class="muted">' + (S.me.prefs && S.me.prefs.hideSalary ? 'Salary figures are hidden (Profile → show salary).' : 'Your salary details are not set up yet – the admin will add them. You can still try the calculator with any amount.') + '</p><label>Monthly salary (₹)</label><input id="kCtc" type="number" inputmode="numeric">') +
     '<div class="row"><div><label>Extra leave</label><input id="kLv" type="number" min="0" step="0.5" value="0"></div><div><label>Extra absent</label><input id="kAb" type="number" min="0" step="0.5" value="0"></div><div><label>Extra lates</label><input id="kLt" type="number" min="0" value="0"></div></div>' +
     '<div id="kOut" style="margin-top:12px"></div><p class="muted">An estimate for the full month, assuming you attend every remaining working day. The final amount follows the month-end attendance, approvals, TDS, incentive and any advance recovery.</p></div>' +
     '<div class="card"><h3>🧾 Payslip</h3><p class="muted">For your security, a one-time code goes to the Admin head and the MD. Ask them for it and enter it here.</p>' +
     '<label>Month</label><select id="psM">' + months.map(function (k) { var x = k.split('-'); return '<option value="' + k + '">' + MONTHS[x[1] - 1] + ' ' + x[0] + '</option>'; }).join('') + '</select>' +
     '<button class="btn" style="width:100%;margin-top:10px" id="psAsk">Ask for the code</button><div id="psCode" hidden><label>Code from the Admin head / MD</label><input id="psC" class="code" inputmode="numeric" maxlength="6"><button class="btn ok" style="width:100%;margin-top:10px" id="psGo">Show payslip</button></div><div class="err" id="psErr"></div><div id="psOut"></div></div>';
+  advWire();
   var calc = function () {
     var lv = Number($('#kLv').value) || 0, ab = Number($('#kAb').value) || 0, lt = Number($('#kLt').value) || 0;
     var base = p || { dim: 30, projected: 30, lateCut: 0, lateToPay: 0, lates: 0, balAfter: 0, freeLates: S.data.rules.freeLates, perCut: S.data.rules.perCut, epfOn: true, esiOn: true, epfPct: 12, epfCapAt: 25001, epfCap: 3000, esiPct: 0.75, esiLimit: 21000, pt: '15000:0, 20000:150, above:200' };
@@ -458,7 +459,8 @@ function slipHtml(s) {
     '<div class="ttl">' + (p.stipend ? 'STIPEND' : 'PAY') + ' SLIP · ' + esc(String(s.month).toUpperCase()) + (s.provisional ? ' (PROVISIONAL)' : '') + '</div>' +
     '<div class="dg">' + it('Employee name', s.name) + it('Employee code', s.id) + it('Designation', s.desig) + it('Department', s.team) + it('Date of joining', s.doj) + it('Location', s.loc) +
       it('PAN', s.pan) + it('UAN', s.uan) + it('ESIC IP', s.esic) + it('Days in month', a.dim) + it('Pay days', fmtN(a.payDays)) + it('LOP days', fmtN(a.ncp)) +
-      it('Leave balance', fmtN(s.leave.close)) + it('Late days', a.lates + ((a.lateFromLeave || a.lateToPay) ? ' · ' + fmtN((a.lateFromLeave || 0) + (a.lateToPay || 0)) + ' day adj.' : '')) + '</div>' +
+      it('Leave balance', fmtN(s.leave.close)) + (a.unauth ? it('Unauthorised absence', a.unauth + ' day(s) · ' + fmtN(a.unauth + a.penalty) + ' days of pay cut') : '') +
+      (s.advance && (s.advance.balance || s.advance.recovered || s.advance.paidThisMonth) ? it('Advance', (s.advance.paidThisMonth ? 'paid ₹' + n(s.advance.paidThisMonth) + ' · ' : '') + 'balance ₹' + n(s.advance.balance)) : '') + it('Late days', a.lates + ((a.lateFromLeave || a.lateToPay) ? ' · ' + fmtN((a.lateFromLeave || 0) + (a.lateToPay || 0)) + ' day adj.' : '')) + '</div>' +
     '<div class="mt"><table><tr><th>Earnings</th><th class="r">Fixed</th><th class="r">Earned</th></tr>' + ear.map(function (e) { return '<tr><td>' + e[0] + '</td><td class="r">' + dash(e[1]) + '</td><td class="r">' + dash(e[2]) + '</td></tr>'; }).join('') +
       '<tr class="tot"><td>Total earnings</td><td class="r">' + n(f.gross) + '</td><td class="r">' + n(p.gross + (p.incentive || 0)) + '</td></tr></table>' +
     '<table><tr><th>Deductions</th><th class="r">Amount</th></tr>' + ded.map(function (d) { return '<tr><td>' + d[0] + '</td><td class="r">' + dash(d[1]) + '</td></tr>'; }).join('') +
@@ -475,6 +477,7 @@ function showSlip(s) {
 function renderAppr(hist) {
   view.innerHTML = '<div class="seg"><button id="aP" class="' + (hist ? '' : 'on') + '">To decide</button><button id="aH" class="' + (hist ? 'on' : '') + '">Decided</button></div><div class="card"><div class="list" id="aList"><p class="muted">Loading…</p></div></div>';
   $('#aP').onclick = function () { renderAppr(false); }; $('#aH').onclick = function () { renderAppr(true); };
+  if (!hist) advQueueInto(view);
   api('approvals', { history: hist ? 1 : 0 }).then(function (j) {
     var list = hist ? j.history : j.pending;
     $('#aList').innerHTML = list.length ? list.map(function (x) {
@@ -488,6 +491,49 @@ function renderAppr(hist) {
     Array.prototype.forEach.call(view.querySelectorAll('[data-yes]'), function (b) { b.onclick = function () { act(b, 'approve'); }; });
     Array.prototype.forEach.call(view.querySelectorAll('[data-no]'), function (b) { b.onclick = function () { act(b, 'reject'); }; });
   }).catch(function (e) { $('#aList').innerHTML = '<p class="err">' + esc(e.message) + '</p>'; });
+}
+/* ---------------- advance requests: employee → recommenders (Approval Chain) → admin eligibility → MD → admin pays */
+function advSteps(x) { return '<div class="muted" style="margin-top:4px">' + x.steps.map(function (s) { return (s.done ? '✔ ' : s.now ? '➜ <b>' : '○ ') + esc(s.label) + (s.now ? '</b>' : ''); }).join(' &nbsp;·&nbsp; ') + '</div>'; }
+function advCard() {
+  var mine = S.data.advReqs || [], open = mine.filter(function (x) { return !/^(Rejected|Disbursed|Withdrawn)/.test(x.status); })[0];
+  return '<div class="card"><h3>💵 Advance request</h3>' + (open ? '<p>Your request <b>' + rupee(open.amount) + '</b> – ' + esc(open.reason) + '</p>' + advSteps(open) + '<p class="muted">Now: <b>' + esc(open.status) + '</b></p><button class="btn sec small" id="avWd" data-id="' + esc(open.id) + '">Withdraw</button>'
+    : '<p class="muted">Ask for a salary advance. It goes to the people who recommend for you (in order), then the admin checks eligibility, the MD approves and the admin pays it. It is recovered from your salary as you choose.</p>' +
+      '<div class="row"><div><label>Amount (₹)</label><input id="aqA" type="number" inputmode="numeric" min="1"></div><div><label>Recover in</label><select id="aqM"><option value="1">Next month (full)</option><option value="2">2 months</option><option value="3">3 months</option><option value="4">4 months</option><option value="6">6 months</option><option value="10">10 months</option><option value="12">12 months</option></select></div></div>' +
+      '<div class="row"><div><label>Needed by</label><input id="aqD" type="date"></div></div><label>Reason</label><input id="aqR" placeholder="e.g. medical expense at home"><div class="err" id="aqE"></div><button class="btn" style="width:100%" id="aqGo">Send the request</button>') +
+    (mine.filter(function (x) { return x !== open; }).length ? '<details style="margin-top:10px"><summary class="muted">Earlier requests</summary>' + mine.filter(function (x) { return x !== open; }).map(function (x) { return '<div class="muted">' + esc(x.on) + ' · ' + rupee(x.amount) + ' · <b>' + esc(x.status) + '</b></div>'; }).join('') + '</details>' : '') + '</div>';
+}
+function advWire() {
+  var g = $('#aqGo'); if (g) g.onclick = function () { var b = this; busy(b, true, 'Sending…');
+    api('advRequest', { amount: $('#aqA').value, months: $('#aqM').value, needBy: $('#aqD').value, reason: $('#aqR').value }).then(function (j) { toast('✔ ' + j.msg, 4500); loadMe().then(function () { go('pay'); }); }).catch(function (e) { busy(b, false); $('#aqE').textContent = e.message; }); };
+  var w = $('#avWd'); if (w) w.onclick = function () { if (!confirm('Withdraw this advance request?')) return; api('advAct', { id: w.dataset.id, act: 'withdraw' }).then(function () { toast('Withdrawn'); loadMe().then(function () { go('pay'); }); }).catch(function (e) { toast(e.message, 4000); }); };
+}
+function advItem(x, admin) {
+  var e = x.elig, lbl = { REC: '✔ Recommend', ADMIN: '✔ Eligible – send to MD', MD: '✔ Approve', PAY: '💵 Mark paid' }[x.canAct] || '', act = { REC: 'recommend', ADMIN: 'eligible', MD: 'approve', PAY: 'pay' }[x.canAct];
+  return '<div class="item"><div class="top"><span><b>' + esc(x.name) + '</b> · ' + rupee(x.amount) + (x.approved && x.approved !== x.amount ? ' → ' + rupee(x.approved) : '') + '</span><span class="chip acc">💵 Advance</span></div>' +
+    '<div class="muted">' + esc(x.reason) + ' · recover: ' + esc(x.plan) + (x.needBy ? ' · needed by ' + fmtD(x.needBy) : '') + ' · asked ' + esc(x.on) + '</div>' + advSteps(x) +
+    (e ? '<div class="muted" style="margin-top:4px">Eligibility: monthly gross ' + rupee(e.gross) + ' · asked = <b>' + (e.timesGross === null ? '–' : e.timesGross + '×') + '</b> gross (limit ' + e.maxTimes + '×) · service ' + (e.service === null ? 'DOJ not set' : '<b>' + e.service + '</b> months') + ' (min ' + e.minService + ')' +
+      (e.probation ? ' · <b>on probation</b>' : '') + ' · advance balance now <b>' + rupee(e.openBalance) + '</b></div>' : '') +
+    (x.adminNote ? '<div class="muted">Admin: ' + esc(x.adminNote) + '</div>' : '') + (x.hist.length ? '<details><summary class="muted">History</summary>' + x.hist.map(function (h) { return '<div class="muted">' + esc(h) + '</div>'; }).join('') + '</details>' : '') +
+    (x.canAct ? '<div style="margin-top:6px">' + (x.canAct === 'ADMIN' ? '<div class="row"><div><label>Eligible amount (₹)</label><input data-am="' + esc(x.id) + '" type="number" value="' + x.amount + '"></div><div><label>Recover in (months)</label><input data-mo="' + esc(x.id) + '" type="number" min="1" max="24" value="' + ((/\((\d+) months\)/.exec(x.plan) || [0, 1])[1]) + '"></div></div>' : '') +
+      (x.canAct === 'PAY' ? '<div class="row"><div><label>Paid on</label><input data-pd="' + esc(x.id) + '" type="date" value="' + ymd(new Date()) + '"></div><div><label>Mode / reference</label><input data-md="' + esc(x.id) + '" placeholder="e.g. NEFT UTR / cash"></div></div>' : '') +
+      '<input placeholder="Comment' + (x.canAct === 'PAY' ? '' : ' (needed to reject)') + '" data-ac="' + esc(x.id) + '"><div class="row" style="margin-top:6px">' + (x.canAct !== 'PAY' ? '<button class="btn bad small" data-ano="' + esc(x.id) + '">✖ Reject</button>' : '') +
+      '<button class="btn ok small" data-ayes="' + esc(x.id) + '" data-act="' + act + '">' + lbl + '</button></div></div>' : '') + '</div>';
+}
+function advQueueInto(root, admin) {
+  var box = document.createElement('div'); box.className = 'card'; box.innerHTML = '<h3>💵 Advance requests</h3><div class="list"><p class="muted">Loading…</p></div>'; root.insertBefore(box, root.firstChild);
+  api('advQueue').then(function (j) {
+    var list = admin ? j.all : j.list;
+    if (!list.length) { if (admin) box.querySelector('.list').innerHTML = '<p class="muted">No advance requests yet.</p>'; else box.remove(); return; }
+    box.querySelector('.list').innerHTML = list.map(function (x) { return advItem(x, admin); }).join('');
+    Array.prototype.forEach.call(box.querySelectorAll('[data-ayes],[data-ano]'), function (b) {
+      b.onclick = function () {
+        var id = b.dataset.ayes || b.dataset.ano, q = function (a) { var el = box.querySelector('[' + a + '="' + id + '"]'); return el ? el.value : ''; };
+        var o = { id: id, act: b.dataset.ano ? 'reject' : b.dataset.act, comment: q('data-ac'), amount: q('data-am'), months: q('data-mo'), date: q('data-pd'), mode: q('data-md') };
+        if (o.act === 'pay' && !confirm('Mark ' + id + ' as PAID? It will be added to Advances and recovered from salary.')) return;
+        busy(b, true); api('advAct', o).then(function (r) { toast('✔ ' + r.msg, 4000); loadMe().then(function () { go(S.tab); }); }).catch(function (e) { busy(b, false); toast(e.message, 5000); });
+      };
+    });
+  }).catch(function (e) { box.querySelector('.list').innerHTML = '<p class="err">' + esc(e.message) + '</p>'; });
 }
 /* one-tap decision from the e-mail – no sign-in needed */
 function renderDecision(tok, a) {
@@ -682,6 +728,7 @@ function adPayroll(el, month) {
   }).catch(fail(el));
 }
 function adAdv(el) {
+  setTimeout(function () { advQueueInto(el, true); }, 0);
   Promise.all([api('admAdvances'), S.emps ? Promise.resolve({ list: S.emps }) : api('admEmployees')]).then(function (r) {
     var list = r[0].list, emps = r[1].list.filter(function (e) { return e.status === 'Active'; }); S.emps = S.emps || r[1].list; S.teams = S.teams || r[1].teams;
     el.innerHTML = '<div class="card"><h3>Add an advance</h3><label>Employee</label><select id="avE">' + emps.map(function (e) { return '<option value="' + esc(e.id) + '">' + esc(e.name) + ' (' + esc(e.id) + ')</option>'; }).join('') + '</select>' +
