@@ -198,7 +198,7 @@ function renderHome() {
   var working = t.state === 'in' || t.state === 'od', noLoc = t.log.some(function (x) { return (x.type === 'IN' || x.type === 'OD-IN') && !x.map; });
   var locBox = working ? '<div class="locbox' + (LOC.on ? ' on' : '') + '">' + (LOC.on ? '<span class="dotlive"></span><span>Location sharing is <b>on</b>' + (LOC.last ? ' · last ' + LOC.last : '') + '</span>'
       : '<span>' + (noLoc ? '⚠ Your check-in has <b>no location</b>.' : 'Share your location while you are checked in.') + '</span><button class="btn small" id="bLoc">📍 Share location</button>') + '</div>' : '';
-  view.innerHTML = odBanner +
+  view.innerHTML = odBanner + proofBanner(d.proofs) +
     (d.myOpen ? '<div class="banner">⏳ You have ' + d.myOpen + ' request(s) waiting for approval.</div>' : '') +
     '<div class="card quote">“' + esc(d.quote) + '”</div>' +
     '<div class="card punch"><div class="status">' + status + '</div>' + big + '<div class="sp"></div>' + locBox + sub +
@@ -222,6 +222,48 @@ function renderHome() {
   if (!working && LOC.on) stopLoc(false);
   if (working && !LOC.on && store.get('jvgLocOn') === '1') startLoc(null, true);
   Array.prototype.forEach.call(view.querySelectorAll('[data-fix]'), function (b) { b.onclick = function () { regForm(b.dataset.fix); }; });
+  Array.prototype.forEach.call(view.querySelectorAll('[data-proof]'), function (b) { b.onclick = function () { proofForm(b.dataset.proof); }; });
+}
+/* ---------------- absence proof: absent more than the limit → medical certificate / valid proof, else LOP */
+function proofBanner(list) {
+  return (list || []).map(function (x) {
+    var when = fmtD(x.from) + (x.to !== x.from ? ' – ' + fmtD(x.to) : '') + ' · ' + x.days + ' working days';
+    if (x.status === 'Awaiting proof' || x.status === 'Rejected') return '<div class="banner bad">📄 <b>Proof needed</b> for your absence ' + esc(when) + '.<br>' +
+      (x.status === 'Rejected' ? 'Your proof was not accepted' + (x.comment ? ': <b>' + esc(x.comment) + '</b>' : '') + '. ' : '') +
+      'Upload a medical certificate or valid proof ' + (x.due ? 'by <b>' + fmtD(x.due) + '</b>' : 'within 2 days of coming back') + ' – otherwise these days become <b>LOP</b>.' +
+      (x.canUpload ? '<div style="margin-top:8px"><button class="btn small" data-proof="' + esc(x.id) + '">📄 Upload proof</button></div>' : '') + '</div>';
+    if (x.status === 'Submitted') return '<div class="banner">📄 Proof for ' + esc(when) + ' sent ' + esc(x.submitted) + ' – the admin is checking it.' + (x.canUpload ? ' <a href="#" class="lnk" data-proof="' + esc(x.id) + '">send another</a>' : '') + '</div>';
+    if (/^LOP/.test(x.status)) return '<div class="banner bad">⛔ Absence ' + esc(when) + ': <b>converted to LOP</b> (no valid proof). Talk to the admin if you have one.</div>';
+    return '';
+  }).join('');
+}
+function shrink(file) {   // photos are made small (max 1600 px, JPEG) so they upload fast on mobile data
+  return new Promise(function (ok, no) {
+    var rd = new FileReader(); rd.onerror = function () { no(new Error('Could not read the file.')); };
+    if (!/^image\//.test(file.type) || /gif/.test(file.type)) { rd.onload = function () { ok({ b64: String(rd.result).split(',')[1], mime: file.type || 'application/pdf' }); }; rd.readAsDataURL(file); return; }
+    rd.onload = function () {
+      var img = new Image(); img.onerror = function () { ok({ b64: String(rd.result).split(',')[1], mime: file.type }); };
+      img.onload = function () { var k = Math.min(1, 1600 / Math.max(img.width, img.height)), c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); ok({ b64: c.toDataURL('image/jpeg', 0.82).split(',')[1], mime: 'image/jpeg' }); };
+      img.src = rd.result;
+    };
+    rd.readAsDataURL(file);
+  });
+}
+function proofForm(id) {
+  var x = ((S.data && S.data.proofs) || []).filter(function (o) { return o.id === id; })[0]; if (!x) return;
+  sheet('<h3>📄 Proof for your absence</h3><p class="muted">' + fmtD(x.from) + (x.to !== x.from ? ' – ' + fmtD(x.to) : '') + ' · ' + x.days + ' working days' + (x.due ? ' · last day <b>' + fmtD(x.due) + '</b>' : '') + '</p>' +
+    '<label>Medical certificate or valid proof (photo or PDF)</label><input type="file" id="pfFile" accept="image/*,application/pdf">' +
+    '<label>Note (optional)</label><input id="pfNote" placeholder="e.g. fever – certificate from Dr. …">' +
+    '<div class="err" id="pfErr"></div><div class="row"><button class="btn sec" id="pfNo">Cancel</button><button class="btn" id="pfGo">Send</button></div>');
+  $('#pfNo').onclick = closeSheet;
+  $('#pfGo').onclick = function () {
+    var b = this, f = $('#pfFile').files[0]; if (!f) { $('#pfErr').textContent = 'Choose the photo or PDF first.'; return; }
+    if (f.size > 10 * 1024 * 1024 && !/^image\//.test(f.type)) { $('#pfErr').textContent = 'The PDF is over 10 MB – take a photo instead.'; return; }
+    busy(b, true, 'Sending…');
+    shrink(f).then(function (o) { return api('proofUpload', { id: id, b64: o.b64, mime: o.mime, note: $('#pfNote').value }); })
+      .then(function (j) { closeSheet(); toast('✔ ' + j.msg, 4000); loadMe(); }).catch(function (e) { busy(b, false); $('#pfErr').textContent = e.message; });
+  };
 }
 /* ---------------- share location while checked in (only while the app is open – phones do not allow web apps to track in the background) */
 var LOC = { on: false, id: null, last: '', sentAt: 0, lat: null, lng: null, busy: false };
@@ -486,21 +528,47 @@ function renderProfile() {
 /* ---------------- admin (Yugender, MD) */
 function renderAdmin(sub) {
   S.admin = sub || S.admin || 'today';
-  var tabs = [['today', 'Today'], ['people', 'People'], ['payroll', 'Payroll'], ['adv', 'Advances'], ['rep', 'Reports']];
+  var tabs = [['today', 'Today'], ['proofs', 'Proofs'], ['people', 'People'], ['payroll', 'Payroll'], ['adv', 'Advances'], ['rep', 'Reports']];
   view.innerHTML = '<div class="seg" id="adSeg">' + tabs.map(function (t) { return '<button data-s="' + t[0] + '" class="' + (S.admin === t[0] ? 'on' : '') + '">' + t[1] + '</button>'; }).join('') + '</div><div id="adBody"><div class="card"><p class="muted">Loading…</p></div></div>';
   Array.prototype.forEach.call($('#adSeg').children, function (b) { b.onclick = function () { renderAdmin(b.dataset.s); }; });
-  ({ today: adToday, people: adPeople, payroll: adPayroll, adv: adAdv, rep: adReports }[S.admin])($('#adBody'));
+  ({ today: adToday, proofs: adProofs, people: adPeople, payroll: adPayroll, adv: adAdv, rep: adReports }[S.admin])($('#adBody'));
 }
 function fail(el) { return function (e) { el.innerHTML = '<div class="card err">' + esc(e.message) + '</div>'; }; }
+function adProofs(el) {
+  api('admProofs').then(function (j) {
+    var cls = { 'Awaiting proof': 'warn', 'Submitted': 'acc', 'Accepted': 'ok', 'Waived': 'ok', 'Rejected': 'bad', 'LOP – no proof': 'bad', 'LOP – proof rejected': 'bad' };
+    var open = j.list.filter(function (x) { return x.status === 'Submitted'; }).length;
+    el.innerHTML = '<div class="card"><h3>Absence proofs</h3><p class="muted">Absent more than the limit in a row → the person uploads a medical certificate / proof within the set days after coming back; otherwise the days become LOP by themselves. ' +
+      (open ? '<b>' + open + ' to check.</b>' : 'Nothing to check.') + '</p></div>' +
+      (j.list.length ? '<div class="card"><div class="list">' + j.list.map(function (x) {
+        return '<div class="item"><div class="top"><span><b>' + esc(x.name) + '</b> <span class="muted">' + fmtD(x.from) + (x.to !== x.from ? ' – ' + fmtD(x.to) : '') + ' · ' + x.days + ' days</span></span><span class="chip ' + (cls[x.status] || '') + '">' + esc(x.status) + '</span></div>' +
+          '<div class="muted">' + (x.back ? 'Back ' + fmtD(x.back) : 'Not back yet') + (x.due ? ' · due ' + fmtD(x.due) : '') + (x.submitted ? ' · sent ' + esc(x.submitted) : '') + (x.note ? ' · “' + esc(x.note) + '”' : '') + (x.comment ? ' · ' + esc(x.by) + ': ' + esc(x.comment) : '') +
+          (x.file ? ' · <a href="' + esc(x.file) + '" target="_blank" rel="noopener" class="lnk">view proof ↗</a>' : '') + '</div>' +
+          '<div class="row" style="margin-top:6px">' + (x.status !== 'Accepted' ? '<button class="btn small" data-pd="accept" data-id="' + esc(x.id) + '">Accept</button>' : '') +
+          (x.status === 'Submitted' ? '<button class="btn small sec" data-pd="reject" data-id="' + esc(x.id) + '">Reject</button>' : '') +
+          (x.status !== 'Waived' && x.status !== 'Accepted' ? '<button class="btn small sec" data-pd="waive" data-id="' + esc(x.id) + '">Waive</button>' : '') +
+          (!/^LOP/.test(x.status) && x.status !== 'Accepted' && x.status !== 'Waived' ? '<button class="btn small sec" data-pd="lop" data-id="' + esc(x.id) + '">Make LOP now</button>' : '') + '</div></div>';
+      }).join('') + '</div></div>' : '');
+    Array.prototype.forEach.call(el.querySelectorAll('[data-pd]'), function (b) {
+      b.onclick = function () {
+        var d = b.dataset.pd, c = d === 'reject' ? prompt('Why is the proof not accepted? (the employee sees this)') : d === 'waive' ? prompt('Reason for waiving (optional)', '') : '';
+        if (c === null) return; if (d === 'lop' && !confirm('Convert these days to LOP now?')) return;
+        busy(b, true); api('admProofDecide', { id: b.dataset.id, decision: d, comment: c || '' }).then(function (r) { toast('✔ ' + r.msg); adProofs(el); }).catch(function (e) { busy(b, false); toast(e.message, 4000); });
+      };
+    });
+  }).catch(fail(el));
+}
 function adToday(el) {
   api('admToday').then(function (j) {
     var c = {}; j.list.forEach(function (x) { c[x.status] = (c[x.status] || 0) + 1; }); var late = j.list.filter(function (x) { return x.late; }).length;
     var cls = { 'In office': 'ok', 'Checked out': 'acc', 'On OD': 'warn', 'On leave': 'acc', 'Not in': 'bad', 'Off': '', 'Not yet': '' };
     el.innerHTML = '<div class="card"><h3>' + esc(j.date) + '</h3><div class="tiles">' + tile('In office', (c['In office'] || 0) + (c['Checked out'] || 0), late + ' late') + tile('On OD', c['On OD'] || 0, '') + tile('On leave', c['On leave'] || 0, '') + tile('Not in', c['Not in'] || 0, j.pending + ' request(s) pending') + '</div>' +
+      (j.proofs ? '<p style="margin:10px 0 0"><a href="#" class="lnk" id="adPf">📄 ' + j.proofs + ' absence proof(s) to check →</a></p>' : '') +
       '<p class="muted" style="margin:10px 0 0">E-mails left today: ' + j.mailLeft + '</p></div><div class="card"><div class="list">' + j.list.map(function (x) {
         return '<div class="item"><div class="top"><span><b>' + esc(x.name) + '</b> <span class="muted">' + esc(x.team) + '</span></span><span class="chip ' + (cls[x.status] || '') + '">' + esc(x.status) + '</span></div><div class="muted">' +
           (x.in ? 'In ' + esc(x.in) + (x.late ? ' <span class="chip warn">late</span>' : '') : '') + (x.out ? ' · out ' + esc(x.out) : '') + (x.lastOd ? ' · last OD punch ' + esc(x.lastOd) : '') + (x.far ? ' · <span class="chip warn">' + esc(x.far) + '</span>' : '') +
           (x.map ? ' · <a href="' + esc(x.map) + '" target="_blank" rel="noopener" class="lnk">map ↗</a>' : '') + '</div></div>'; }).join('') + '</div></div>';
+    var pf = $('#adPf'); if (pf) pf.onclick = function (e) { e.preventDefault(); renderAdmin('proofs'); };
   }).catch(fail(el));
 }
 /* joining dates + earlier accumulated leave for everyone on one screen (admins / super admins) */
