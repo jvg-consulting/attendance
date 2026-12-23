@@ -329,7 +329,7 @@ setInterval(function () {
 document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible' && S.token && S.me && S.tab === 'home' && S.data && !S.data.waiting) loadMe().catch(function () { }); });
 
 /* ---------------- calendar */
-var CODE = { 'P': 'Present', 'P/A': 'Half day', 'A': 'Absent', 'L': 'Paid leave', 'L/LOP': 'Leave – part unpaid', 'LOP': 'Unpaid leave', 'WO': 'Weekly off', 'H': 'Holiday', 'OD': 'On duty', '-': 'Not employed' };
+var CODE = { 'P': 'Present', 'P/A': 'Half day', 'A': 'Absent', 'L': 'Paid leave', 'L/LOP': 'Leave – part unpaid', 'LOP': 'Unpaid leave', 'WO': 'Weekly off', 'H': 'Holiday', 'OD': 'On duty', 'CO': 'Comp-off', '-': 'Not employed' };
 function codeCls(c) { return c === 'P/A' ? 'c-half' : c === 'L/LOP' ? 'c-LOP' : c ? 'c-' + c : 'c-none'; }
 function codeLabel(x) { return (CODE[x.c] || (x.t ? 'Today' : '—')) + (x.l ? ' · late' : '') + (x.pm ? ' · late permission' : ''); }
 function renderCal(month) {
@@ -344,7 +344,7 @@ function drawCal(j) {
   M.days.forEach(function (x) { cells += '<div class="d ' + codeCls(x.c) + (x.t ? ' t' : '') + (x.l ? ' late' : '') + (x.pm ? ' perm' : '') + '" data-d="' + x.d + '">' + x.n + '<b>' + esc(x.c || '') + '</b></div>'; });
   view.innerHTML = '<div class="card"><div class="row" style="align-items:center"><button class="btn sec small" id="cPrev" style="flex:0">‹</button><h3 style="text-align:center;margin:0">' + esc(M.label) + '</h3><button class="btn sec small" id="cNext" style="flex:0">›</button></div><div class="sp"></div>' +
     '<div class="cal">' + DOW.map(function (d) { return '<div class="h">' + d[0] + '</div>'; }).join('') + cells + '</div>' +
-    '<div class="legend">' + [['P', 'Present'], ['half', '½ day'], ['A', 'Absent'], ['L', 'Paid leave'], ['LOP', 'Unpaid'], ['OD', 'On duty'], ['WO', 'Off / holiday']].map(function (l) { return '<span class="c-' + l[0] + '">' + l[1] + '</span>'; }).join('') + '<span style="color:var(--warn)">● late</span><span style="color:#2563EB">● late permission</span></div></div>' +
+    '<div class="legend">' + [['P', 'Present'], ['half', '½ day'], ['A', 'Absent'], ['L', 'Paid leave'], ['LOP', 'Unpaid'], ['OD', 'On duty'], ['CO', 'Comp-off'], ['WO', 'Off / holiday']].map(function (l) { return '<span class="c-' + l[0] + '">' + l[1] + '</span>'; }).join('') + '<span style="color:var(--warn)">● late</span><span style="color:#2563EB">● late permission</span></div></div>' +
     '<div class="card"><h3>Month summary</h3><div class="tiles">' + tile('Present', t.present, t.half ? '+ ' + t.half + ' half day(s)' : '') + tile('Late', t.lates, t.lateCut ? fmtN(t.lateCut) + ' day adjusted' : (S.data.rules.freeLates + ' free / month')) +
       (t.permN ? tile('Late permission', (t.perms || 0) + ' / ' + t.permN, 'up to ' + (S.data.rules.permMax || 90) + ' min · no request needed') : '') +
     tile('Paid leave', fmtN(t.paidLeave), t.lop ? fmtN(t.lop) + ' unpaid' : '') + tile('Absent', fmtN(t.absent), t.missingOut ? t.missingOut + ' without check-out' : '') + '</div>' +
@@ -355,7 +355,7 @@ function drawCal(j) {
 }
 function dayDetail(k) {
   var x = S.cal.month.days.filter(function (d) { return d.d === k; })[0], log = (S.cal.log || []).filter(function (l) { return l.d === k; });
-  sheet('<h3>' + fmtD(k) + ' · ' + DOW[x.w] + '</h3><p><span class="chip ' + (x.c === 'P' || x.c === 'OD' ? 'ok' : x.c === 'A' || /LOP/.test(x.c) ? 'bad' : 'acc') + '">' + esc(codeLabel(x)) + '</span>' +
+  sheet('<h3>' + fmtD(k) + ' · ' + DOW[x.w] + '</h3><p><span class="chip ' + (x.c === 'P' || x.c === 'OD' || x.c === 'CO' ? 'ok' : x.c === 'A' || /LOP/.test(x.c) ? 'bad' : 'acc') + '">' + esc(codeLabel(x)) + '</span>' +
     (x.note ? ' <span class="muted">' + esc(x.note) + '</span>' : '') + '</p>' + (x.i ? '<p>In <b>' + esc(x.i) + '</b>' + (x.o ? ' · Out <b>' + esc(x.o) + '</b>' : '') + (x.h ? ' · ' + esc(x.h) + ' h' : '') + '</p>' : '') +
     (log.length ? '<ul class="log">' + log.map(logLi).join('') + '</ul>' : '<p class="muted">No punches this day.</p>') +
     '<div class="row" style="margin-top:12px">' + (x.fix ? '<button class="btn" id="dFix">Regularise this day</button>' : '') + '<button class="btn sec" id="dClose">Close</button></div>');
@@ -365,25 +365,34 @@ function dayDetail(k) {
 /* ---------------- leave, regularisation, planned OD */
 function renderLeave() {
   var l = S.data.leave, r = S.data.rules;
-  view.innerHTML = '<div class="card"><h3>Leave balance · ' + esc(l.label) + '</h3><div class="tiles">' + tile('Opening', fmtN(l.op), 'carried forward') + tile('Credited', fmtN(l.add), l.probation ? 'probation' : 'this month') +
+  view.innerHTML = '<div class="card"><h3>Leave balance · ' + esc(l.label) + '</h3><div class="tiles">' + tile('Opening', fmtN(l.op), 'carried forward') + tile('Credited', fmtN(l.add), l.coAdd ? 'incl. ' + fmtN(l.coAdd) + ' comp-off' : l.probation ? 'probation' : 'this month') +
     tile('Availed', fmtN(l.used), (l.lateFromLeave ? fmtN(l.lateFromLeave) + ' for lates · ' : '') + (l.pending ? fmtN(l.pending) + ' pending' : '')) + tile('Balance', fmtN(l.left), l.lop ? fmtN(l.lop) + ' unpaid this month' : '') + '</div>' +
     '<p class="muted" style="margin:10px 0 0">' + (l.probation ? '🕒 Probation' + (l.probationEnds ? ' until <b>' + fmtD(l.probationEnds) + '</b>' : '') + ' – no leave credit yet; leave without balance is unpaid. ' + l.perQuarter + ' leaves are credited every quarter from <b>' + fmtD(l.nextCredit) + '</b>.' :
       l.perQuarter + ' paid leaves are credited every quarter (Jan, Apr, Jul, Oct)' + (l.carry ? ' and the balance carries forward' : '; unused leave lapses at quarter end') + '. Late deductions and half days are adjusted from the balance first. No leave encashment.') + '</p></div>' +
-    '<div class="card"><h3>Apply</h3><div class="seg wrap" id="lType">' + ['Leave', 'Emergency leave', 'Regularise', 'OD'].map(function (t, i) { return '<button data-v="' + t + '"' + (i ? '' : ' class="on"') + '>' + (t === 'OD' ? 'On duty' : t) + '</button>'; }).join('') + '</div><div id="lForm"></div></div>' +
+    '<div class="card"><h3>Apply</h3><div class="seg wrap" id="lType">' + ['Leave', 'Emergency leave', 'Regularise', 'OD', 'Comp-off'].map(function (t, i) { return '<button data-v="' + t + '"' + (i ? '' : ' class="on"') + '>' + (t === 'OD' ? 'On duty' : t) + '</button>'; }).join('') + '</div><div id="lForm"></div></div>' +
     '<div class="card"><h3>My requests</h3><div class="list" id="myReq"><p class="muted">Loading…</p></div></div>';
   var type = 'Leave';
   Array.prototype.forEach.call($('#lType').children, function (b) { b.onclick = function () { Array.prototype.forEach.call($('#lType').children, function (x) { x.classList.toggle('on', x === b); }); type = b.dataset.v; form(); }; });
   function form() {
     var today = ymd(new Date()), f = $('#lForm');
     if (type === 'Regularise') { f.innerHTML = regFields(today); }
+    else if (type === 'Comp-off') f.innerHTML = '<label>Day you worked (weekly off / holiday)</label><input type="date" id="coDate" max="' + today + '">' +
+      '<label style="display:flex;align-items:center;gap:8px"><input type="checkbox" id="rHalf" style="width:auto"> I worked only half the day</label>' +
+      '<label>How do you want to use it?</label><div class="seg wrap" id="coUse"><button data-v="bal" class="on">Add to my leave balance</button><button data-v="day">Take a day off</button></div>' +
+      '<div id="coDayBox" hidden><label>Day off on</label><input type="date" id="coDay" min="' + today + '"></div>' +
+      '<label>What work did you do? *</label><textarea id="rWhy" placeholder="e.g. Client visit on Sunday / urgent joining work"></textarea>' +
+      '<p class="muted">Goes to your reporting manager (or the MD). Once approved: added to your leave balance, or the chosen day is a paid comp-off (your leave balance is not used).</p>';
     else f.innerHTML = '<div class="row"><div><label>From</label><input type="date" id="rFrom" value="' + today + '"></div><div><label>To</label><input type="date" id="rTo" value="' + today + '"></div></div>' +
       (type === 'OD' ? '<label>Start time (optional)</label><input type="time" id="rIn">' : '<label style="display:flex;align-items:center;gap:8px"><input type="checkbox" id="rHalf" style="width:auto"> Half day (only when From = To)</label>') +
       '<label>' + (type === 'OD' ? 'Where and why *' : 'Reason *') + '</label><textarea id="rWhy"></textarea>' +
       '<p class="muted">' + (type === 'Leave' ? 'Planned leave – apply before the day.' : type === 'Emergency leave' ? 'For sudden leave – can be applied up to 7 days back.' : 'Planned OD for a future day, or a past day you forgot to mark (up to 7 days).') + '</p>';
     f.innerHTML += '<div class="err" id="rErr"></div><button class="btn" style="width:100%" id="rGo">Send for approval</button>';
+    var coUse = 'bal';
+    if ($('#coUse')) Array.prototype.forEach.call($('#coUse').children, function (b) { b.onclick = function () { Array.prototype.forEach.call($('#coUse').children, function (x) { x.classList.toggle('on', x === b); }); coUse = b.dataset.v; $('#coDayBox').hidden = coUse !== 'day'; }; });
     $('#rGo').onclick = function () {
       var b = this, d = { type: type, reason: ($('#rWhy') || {}).value };
       if (type === 'Regularise') { d.from = $('#rgDate').value; d.inTime = $('#rgIn').value; d.outTime = $('#rgOut').value; }
+      else if (type === 'Comp-off') { d.from = $('#coDate').value; d.half = $('#rHalf').checked; d.use = coUse; d.useDate = $('#coDay').value; }
       else { d.from = $('#rFrom').value; d.to = $('#rTo').value; d.half = $('#rHalf') && $('#rHalf').checked; d.inTime = $('#rIn') && $('#rIn').value; }
       busy(b, true, 'Sending…');
       api('request', d).then(function (j) { busy(b, false); toast('✔ ' + j.msg, 4000); loadMe().then(function () { go('leave'); }); }).catch(function (e) { busy(b, false); $('#rErr').textContent = e.message; });
@@ -403,7 +412,9 @@ function regForm(k) {
       .then(function (j) { closeSheet(); toast('✔ ' + j.msg, 4000); loadMe(); }).catch(function (e) { busy(b, false); $('#rErr').textContent = e.message; }); };
 }
 function stChip(s) { return '<span class="chip ' + (s === 'Approved' ? 'ok' : s === 'Rejected' ? 'bad' : s === 'Pending' ? 'warn' : '') + '">' + esc(s) + '</span>'; }
-function reqLine(x) { return '<b>' + esc(x.type) + '</b> · ' + fmtD(x.from) + (x.to && x.to !== x.from ? ' – ' + fmtD(x.to) : '') + (x.half ? ' (½)' : '') + (x.type === 'Regularise' ? ' · ' + esc(x.inTime) + '–' + esc(x.outTime) : x.days ? ' · ' + fmtN(x.days) + ' day(s)' : ''); }
+function reqLine(x) {
+  if (x.type === 'Comp-off') return '<b>Comp-off</b> · worked ' + fmtD(x.from) + (x.half ? ' (½)' : '') + ' → ' + (x.coUse && x.coUse !== 'Balance' ? 'day off ' + fmtD(x.coUse) : 'leave balance');
+  return '<b>' + esc(x.type) + '</b> · ' + fmtD(x.from) + (x.to && x.to !== x.from ? ' – ' + fmtD(x.to) : '') + (x.half ? ' (½)' : '') + (x.type === 'Regularise' ? ' · ' + esc(x.inTime) + '–' + esc(x.outTime) : x.days ? ' · ' + fmtN(x.days) + ' day(s)' : ''); }
 function myRequests() {
   api('myRequests').then(function (j) {
     $('#myReq').innerHTML = j.list.length ? j.list.map(function (x) {

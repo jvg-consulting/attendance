@@ -88,3 +88,5 @@ main.wide{max-width:1200px}.seg.wrap{flex-wrap:wrap}.seg.wrap button{flex:1 1 40
 header .logo{margin-left:0}
 .cal .d.perm::after{content:'';position:absolute;top:4px;right:4px;width:6px;height:6px;border-radius:50%;background:#2563EB}
 .tbl{border-collapse:collapse}.tbl th{font-size:11px;text-transform:uppercase;letter-spacing:.4px;color:var(--muted,#64748B);padding:6px;position:sticky;top:0;background:var(--card,#fff);text-align:left}.tbl td{padding:6px;border-top:1px solid rgba(100,116,139,.15);vertical-align:middle}.tbl input{padding:8px;border-radius:8px}
+
+.c-CO{background:#E0F7F4!important;color:#0F766E}
