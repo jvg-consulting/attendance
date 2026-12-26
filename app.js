@@ -68,7 +68,8 @@ function start() {
   if (!S.token) { hideSplash(); return renderLogin(); }
   // 26-Dec-26 speed: show today's screen at once from the copy kept on this phone, then refresh it from the server in the background
   var c = null; try { c = JSON.parse(store.get('jvgMe') || 'null'); } catch (e) { }
-  if (c && c.d === ymd(new Date()) && c.u === S.token.slice(-10) && c.j && c.j.me) {
+  if (c && c.u === S.token.slice(-10) && c.j && c.j.me && !c.j.waiting) {
+    if (c.d !== ymd(new Date())) c.j.today = { state: 'none', log: [], in: '', out: '', odSince: '', odPings: [] };   // a new day: punches come from the server
     S.stale = true; applyMe(c.j); hideSplash();
     loadMe().catch(function (e) { S.stale = false; if (S.tab === 'home' && $('#sheet').hidden) go('home'); toast('⚠ ' + e.message + ' – showing the last saved view', 5000); });
     return;
@@ -102,7 +103,7 @@ function shell() {
   var lg = $('#top .logo'); if (lg && !standalone) { lg.title = 'Install the app'; lg.style.cursor = 'pointer'; lg.onclick = doInstall;
     if (!$('#instChip')) { var wrap = document.createElement('div'); wrap.style.display = 'flex'; wrap.style.alignItems = 'center'; lg.parentNode.insertBefore(wrap, lg);
       var ch = document.createElement('button'); ch.id = 'instChip'; ch.textContent = '📲 Install'; ch.onclick = doInstall; wrap.appendChild(ch); wrap.appendChild(lg); } }
-  var tabs = [['home', '🏠', 'Home'], ['cal', '📅', 'Calendar'], ['leave', '🌴', 'Leave'], ['pay', '💰', 'Pay']];
+  var tabs = [['home', '🏠', 'Home'], ['cal', '📅', 'Calendar'], ['leave', '📝', 'Leave'], ['pay', '₹', 'Pay']];
   if (S.data.approvals || S.data.advQueue || S.me.admin || S.me.role === 'Manager') tabs.push(['appr', '✅', 'Approvals']);
   if (S.me.admin) tabs.push(['admin', '🛠', 'Admin']);
   $('#tabs').innerHTML = tabs.map(function (t) { return '<button data-t="' + t[0] + '"><span class="i">' + t[1] + '</span>' + t[2] + (t[0] === 'appr' && (S.data.approvals || S.data.advQueue) ? '<span class="dot">' + ((S.data.approvals || 0) + (S.data.advQueue || 0)) + '</span>' : '') + '</button>'; }).join('');
@@ -197,13 +198,13 @@ function renderHome() {
   var d = S.data, t = d.today, m = d.month.t, lv = d.leave, r = d.rules, big = '', sub = '';
   var lateNow = !d.flex && t.in && toMin(t.in) > toMin(r.start) + (r.grace || 0);
   var todayPerm = lateNow && ((d.month && d.month.days) || []).some(function (x) { return x.t && x.pm; });
-  if (t.state === 'none') { big = '<button class="bigbtn in" id="bIn">Check in<small>' + nowHM() + '</small></button>'; sub = '<button class="btn sec small" id="bOd">🚗 On Duty (OD) instead</button>'; }
-  else if (t.state === 'in') { big = '<button class="bigbtn out" id="bOut">Check out<small>in since ' + t.in + '</small></button>'; sub = '<button class="btn sec small" id="bOd">🚗 Leaving the office on duty (OD)</button>'; }
+  if (t.state === 'none') { big = '<button class="bigbtn in" id="bIn">Check in<small>' + nowHM() + '</small></button>'; sub = '<button class="btn gold" style="width:100%;font-size:15px" id="bOd">🚗 On Duty (OD) instead</button>'; }
+  else if (t.state === 'in') { big = '<button class="bigbtn out" id="bOut">Check out<small>in since ' + t.in + '</small></button>'; sub = '<button class="btn gold" style="width:100%;font-size:15px" id="bOd">🚗 Go on OD now <small style="font-weight:500">(client visit, site, bank… any time of the day)</small></button>'; }
   else if (t.state === 'od') {
     var due = nextDue(t);
     big = '<button class="bigbtn od" id="bPing">📍 Punch location<small>' + (due.over ? 'due now' : 'next by ' + due.at) + '</small></button>';
     sub = '<button class="btn sec small" id="bOdOut">🏁 End OD for today</button>';
-  } else { big = '<button class="bigbtn done" disabled>Done for today<small>' + (t.in || t.odSince) + ' – ' + (t.out || '') + '</small></button>'; sub = '<button class="btn sec small" id="bIn2">Check in again</button>'; }
+  } else { big = '<button class="bigbtn done" disabled>Done for today<small>' + (t.in || t.odSince) + ' – ' + (t.out || '') + '</small></button>'; sub = '<button class="btn gold" style="width:100%;font-size:15px;margin-bottom:8px" id="bOd">🚗 Go on OD now</button><button class="btn sec small" id="bIn2">Check in again</button>'; }
   var status = t.state === 'none' ? 'Office starts at <b>' + esc(r.start) + '</b>' + (r.grace ? ' (+' + r.grace + ' min grace)' : '') :
     t.state === 'od' ? '<b>On duty</b> since ' + t.odSince + ' · punch your location every ' + r.odEvery + ' h' :
     'Checked in <b>' + t.in + '</b>' + (lateNow ? (todayPerm ? ' <span class="chip ok">Late permission</span>' : ' <span class="chip warn">Late</span>') : ' <span class="chip ok">On time</span>') + (t.out ? ' · out <b>' + t.out + '</b>' : '');
@@ -316,7 +317,7 @@ function startLoc(btn, silent) {
 }
 function stopLoc(byUser) { if (LOC.id !== null) navigator.geolocation.clearWatch(LOC.id); LOC.id = null; LOC.on = false; if (byUser) store.set('jvgLocOn', null); }
 function odForm() {
-  var mid = S.data.today.state === 'in';
+  var mid = S.data.today.state === 'in', after = S.data.today.state === 'out';
   sheet('<h3>🚗 ' + (mid ? 'Leaving the office on duty' : 'Start On Duty (OD)') + '</h3><p class="muted">' + (mid ? 'You checked in at ' + S.data.today.in + '. Use this when you go out for office work (client visit, site, bank…). Do not check out – tap <b>End OD</b> when the work is done, or check in again if you come back. ' : 'Use this when you work outside the office (client visit, joining formalities…). ') + 'Your manager approves it within ' + S.data.rules.odWithin + ' hours. While on OD, punch your location every ' + S.data.rules.odEvery + ' hours.</p>' +
     '<label>Where are you going? *</label><input id="odPlace" placeholder="Client / site / city"><label>Purpose *</label><input id="odWhy" placeholder="e.g. Joining formalities for 3 candidates">' +
     '<div class="err" id="odErr"></div><div class="row" style="margin-top:10px"><button class="btn sec" id="odNo">Cancel</button><button class="btn gold" id="odGo">' + (mid ? 'Leave on OD now' : 'Start OD') + '</button></div>');
@@ -460,7 +461,7 @@ function calcSalary(p, payDays, fixedOverride) {
 function renderPay() {
   var p = S.data.pay, months = [], d = new Date(); d.setDate(1);
   for (var i = 0; i < 12; i++) { var k = d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2); if (!S.me.doj || k >= S.me.doj.slice(0, 7)) months.push(k); d.setMonth(d.getMonth() - 1); }
-  view.innerHTML = advCard() + '<div class="card"><h3>💰 Salary calculator <small>– this month</small></h3>' + (p ? '<p class="muted">Fixed monthly salary <b style="color:var(--ink)">' + rupee(p.fixed.gross) + '</b>. Try what changes if you take leave, miss days or come late.</p>' :
+  view.innerHTML = advCard() + '<div class="card"><h3>₹ Salary calculator <small>– this month</small></h3>' + (p ? '<p class="muted">Fixed monthly salary <b style="color:var(--ink)">' + rupee(p.fixed.gross) + '</b>. Try what changes if you take leave, miss days or come late.</p>' :
       '<p class="muted">' + (S.me.prefs && S.me.prefs.hideSalary ? 'Salary figures are hidden (Profile → show salary).' : 'Your salary details are not set up yet – the admin will add them. You can still try the calculator with any amount.') + '</p><label>Monthly salary (₹)</label><input id="kCtc" type="number" inputmode="numeric">') +
     '<div class="row"><div><label>Extra leave</label><input id="kLv" type="number" min="0" step="0.5" value="0"></div><div><label>Extra absent</label><input id="kAb" type="number" min="0" step="0.5" value="0"></div><div><label>Extra lates</label><input id="kLt" type="number" min="0" value="0"></div></div>' +
     '<div id="kOut" style="margin-top:12px"></div><p class="muted">An estimate for the full month, assuming you attend every remaining working day. The final amount follows the month-end attendance, approvals, TDS, incentive and any advance recovery.</p></div>' +
@@ -531,7 +532,7 @@ function renderAppr(hist) {
 function advSteps(x) { return '<div class="muted" style="margin-top:4px">' + x.steps.map(function (s) { return (s.done ? '✔ ' : s.now ? '➜ <b>' : '○ ') + esc(s.label) + (s.now ? '</b>' : ''); }).join(' &nbsp;·&nbsp; ') + '</div>'; }
 function advCard() {
   var mine = S.data.advReqs || [], open = mine.filter(function (x) { return !/^(Rejected|Disbursed|Withdrawn)/.test(x.status); })[0];
-  return '<div class="card"><h3>💵 Advance request</h3>' + (open ? '<p>Your request <b>' + rupee(open.amount) + '</b> – ' + esc(open.reason) + '</p>' + advSteps(open) + '<p class="muted">Now: <b>' + esc(open.status) + '</b></p><button class="btn sec small" id="avWd" data-id="' + esc(open.id) + '">Withdraw</button>'
+  return '<div class="card"><h3>₹ Advance request</h3>' + (open ? '<p>Your request <b>' + rupee(open.amount) + '</b> – ' + esc(open.reason) + '</p>' + advSteps(open) + '<p class="muted">Now: <b>' + esc(open.status) + '</b></p><button class="btn sec small" id="avWd" data-id="' + esc(open.id) + '">Withdraw</button>'
     : '<p class="muted">Ask for a salary advance. It goes to the people who recommend for you (in order), then the admin checks eligibility, the MD approves and the admin pays it. It is recovered from your salary as you choose.</p>' +
       '<div class="row"><div><label>Amount (₹)</label><input id="aqA" type="number" inputmode="numeric" min="1"></div><div><label>Recover in</label><select id="aqM"><option value="1">Next month (full)</option><option value="2">2 months</option><option value="3">3 months</option><option value="4">4 months</option><option value="6">6 months</option><option value="10">10 months</option><option value="12">12 months</option></select></div></div>' +
       '<div class="row"><div><label>Needed by</label><input id="aqD" type="date"></div></div><label>Reason</label><input id="aqR" placeholder="e.g. medical expense at home"><div class="err" id="aqE"></div><button class="btn" style="width:100%" id="aqGo">Send the request</button>') +
@@ -543,8 +544,8 @@ function advWire() {
   var w = $('#avWd'); if (w) w.onclick = function () { if (!confirm('Withdraw this advance request?')) return; api('advAct', { id: w.dataset.id, act: 'withdraw' }).then(function () { toast('Withdrawn'); loadMe().then(function () { go('pay'); }); }).catch(function (e) { toast(e.message, 4000); }); };
 }
 function advItem(x, admin) {
-  var e = x.elig, lbl = { REC: '✔ Recommend', ADMIN: '✔ Eligible – send to MD', MD: '✔ Approve', PAY: '💵 Mark paid' }[x.canAct] || '', act = { REC: 'recommend', ADMIN: 'eligible', MD: 'approve', PAY: 'pay' }[x.canAct];
-  return '<div class="item"><div class="top"><span><b>' + esc(x.name) + '</b> · ' + rupee(x.amount) + (x.approved && x.approved !== x.amount ? ' → ' + rupee(x.approved) : '') + '</span><span class="chip acc">💵 Advance</span></div>' +
+  var e = x.elig, lbl = { REC: '✔ Recommend', ADMIN: '✔ Eligible – send to MD', MD: '✔ Approve', PAY: '₹ Mark paid' }[x.canAct] || '', act = { REC: 'recommend', ADMIN: 'eligible', MD: 'approve', PAY: 'pay' }[x.canAct];
+  return '<div class="item"><div class="top"><span><b>' + esc(x.name) + '</b> · ' + rupee(x.amount) + (x.approved && x.approved !== x.amount ? ' → ' + rupee(x.approved) : '') + '</span><span class="chip acc">₹ Advance</span></div>' +
     '<div class="muted">' + esc(x.reason) + ' · recover: ' + esc(x.plan) + (x.needBy ? ' · needed by ' + fmtD(x.needBy) : '') + ' · asked ' + esc(x.on) + '</div>' + advSteps(x) +
     (e ? '<div class="muted" style="margin-top:4px">Eligibility: monthly gross ' + rupee(e.gross) + ' · asked = <b>' + (e.timesGross === null ? '–' : e.timesGross + '×') + '</b> gross (limit ' + e.maxTimes + '×) · service ' + (e.service === null ? 'DOJ not set' : '<b>' + e.service + '</b> months') + ' (min ' + e.minService + ')' +
       (e.probation ? ' · <b>on probation</b>' : '') + ' · advance balance now <b>' + rupee(e.openBalance) + '</b></div>' : '') +
@@ -555,7 +556,7 @@ function advItem(x, admin) {
       '<button class="btn ok small" data-ayes="' + esc(x.id) + '" data-act="' + act + '">' + lbl + '</button></div></div>' : '') + '</div>';
 }
 function advQueueInto(root, admin) {
-  var box = document.createElement('div'); box.className = 'card'; box.innerHTML = '<h3>💵 Advance requests</h3><div class="list"><p class="muted">Loading…</p></div>'; root.insertBefore(box, root.firstChild);
+  var box = document.createElement('div'); box.className = 'card'; box.innerHTML = '<h3>₹ Advance requests</h3><div class="list"><p class="muted">Loading…</p></div>'; root.insertBefore(box, root.firstChild);
   api('advQueue').then(function (j) {
     var list = admin ? j.all : j.list;
     if (!list.length) { if (admin) box.querySelector('.list').innerHTML = '<p class="muted">No advance requests yet.</p>'; else box.remove(); return; }
@@ -700,13 +701,13 @@ function empForm(e) {
     '<div class="row">' + inp('eDesig', 'Designation', e.desig) + inp('eLoc', 'Location', e.loc) + '</div>' +
     '<label>Reports to (approves leave / OD / regularisation)</label><select id="eMgr">' + opt(mgrs, e.mgr) + '</select>' +
     '<div class="row">' + inp('eDoj', 'Date of joining', e.doj, 'date') + '<div><label>Status</label><select id="eSt">' + opt(['Active', 'Pending', 'Left', 'Blocked'], e.status) + '</select></div><div><label>Role</label><select id="eRole">' + opt(['Employee', 'Manager', 'Admin', 'MD', 'Super Admin'], e.role) + '</select></div></div>' +
-    '<h3 style="margin:16px 0 4px">💰 Salary (monthly, fixed)</h3><p class="muted" style="margin:0">Type the breakup as in the salary sheet – or only the monthly gross and the system splits it (Basic 50 %, HRA 50 % of Basic, Conveyance 1,600, Medical 1,500, rest Special allowance).</p>' +
+    '<h3 style="margin:16px 0 4px">₹ Salary (monthly, fixed)</h3><p class="muted" style="margin:0">Type the breakup as in the salary sheet – or only the monthly gross and the system splits it (Basic 50 %, HRA 50 % of Basic, Conveyance 1,600, Medical 1,500, rest Special allowance).</p>' +
     '<div class="row">' + inp('eBasic', 'Basic', e.basic, 'number') + inp('eHra', 'HRA', e.hra, 'number') + inp('eConv', 'Conveyance', e.conv, 'number') + '</div>' +
     '<div class="row">' + inp('eMed', 'Medical', e.med, 'number') + inp('eSpl', 'Special allowance', e.spl, 'number') + inp('eCtc', 'or Monthly gross', e.ctc, 'number') + '</div>' +
     '<p class="muted" id="eGross"></p>' +
     '<div class="row"><div><label>Pay type</label><select id="ePay">' + opt(['Salary', 'Stipend'], e.payType) + '</select></div><div><label>EPF</label><select id="eEpf">' + opt(['Yes', 'No'], e.epf) + '</select></div><div><label>ESIC</label><select id="eEsi">' + opt([['Auto', 'Auto (Basic ≤ 21,000)'], ['No', 'No']], e.esi) + '</select></div></div>' +
     '<div class="row">' + inp('ePan', 'PAN', e.pan) + inp('eUan', 'UAN', e.uan) + inp('eEsic', 'ESIC IP', e.esic) + '</div>' +
-    '<h3 style="margin:16px 0 4px">🌴 Leave</h3><div class="row">' + inp('eLo', 'Opening leave balance', e.leaveOpen, 'number') + inp('eLm', 'as at the start of (month)', e.openMonth, 'month') + '</div>' +
+    '<h3 style="margin:16px 0 4px">📝 Leave</h3><div class="row">' + inp('eLo', 'Opening leave balance', e.leaveOpen, 'number') + inp('eLm', 'as at the start of (month)', e.openMonth, 'month') + '</div>' +
     (e.probationEnds ? '<p class="muted">Probation ends ' + fmtD(e.probationEnds) + '.</p>' : '') +
     '<div class="row">' + inp('eExit', 'Date of exit (if left)', e.exit, 'date') + inp('eNotes', 'Notes', e.notes) + '</div>' +
     '<div class="err" id="eErr"></div><div class="row" style="margin-top:8px"><button class="btn sec" id="eNo">Close</button><button class="btn ' + (e.status === 'Pending' ? 'ok' : '') + '" id="eGo">' + (e.status === 'Pending' ? 'Approve & save' : 'Save') + '</button></div>');
