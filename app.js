@@ -66,16 +66,31 @@ function start() {
   if (q.get('d')) return renderDecision(q.get('d'), q.get('a'));
   S.token = store.get('jvgTok');
   if (!S.token) { hideSplash(); return renderLogin(); }
+  // 26-Dec-26 speed: show today's screen at once from the copy kept on this phone, then refresh it from the server in the background
+  var c = null; try { c = JSON.parse(store.get('jvgMe') || 'null'); } catch (e) { }
+  if (c && c.d === ymd(new Date()) && c.u === S.token.slice(-10) && c.j && c.j.me) {
+    S.stale = true; applyMe(c.j); hideSplash();
+    loadMe().catch(function (e) { S.stale = false; if (S.tab === 'home' && $('#sheet').hidden) go('home'); toast('⚠ ' + e.message + ' – showing the last saved view', 5000); });
+    return;
+  }
   loadMe().then(function () { hideSplash(); }).catch(function (e) { hideSplash(); if (!S.token) return; view.innerHTML = '<div class="card"><p>' + esc(e.message) + '</p><button class="btn" id="retry">Try again</button></div>'; $('#retry').onclick = function () { location.reload(); }; });
 }
 function loadMe() {
+  var wasShown = !!S.data && !!S.me;
   return api('me').then(function (j) {
-    S.me = j.me; S.data = j;
-    if (j.waiting) return renderPending();
-    setAccent(S.me.prefs && S.me.prefs.accent);
-    shell(); go(S.tab || 'home');
-    if (S.me.needPhone) askPhone();
+    var stale = S.stale; S.stale = false;
+    if (!j.waiting) store.set('jvgMe', JSON.stringify({ d: ymd(new Date()), u: String(S.token || '').slice(-10), j: j }));
+    // a background refresh must not wipe a form someone is filling: only the Home screen is redrawn then
+    if (stale && wasShown && (S.tab !== 'home' || !$('#sheet').hidden)) { S.me = j.me; S.data = j; shell(); Array.prototype.forEach.call($('#tabs').children, function (b) { b.classList.toggle('on', b.dataset.t === S.tab); }); return; }
+    applyMe(j);
   });
+}
+function applyMe(j) {
+  S.me = j.me; S.data = j;
+  if (j.waiting) return renderPending();
+  setAccent(S.me.prefs && S.me.prefs.accent);
+  shell(); go(S.tab || 'home');
+  if (S.me.needPhone && !S.stale) askPhone();
 }
 function shell() {
   $('#top').hidden = false; $('#tabs').hidden = false;
@@ -99,7 +114,7 @@ function go(t) {
   ({ home: renderHome, cal: renderCal, leave: renderLeave, pay: renderPay, appr: renderAppr, admin: renderAdmin, profile: renderProfile }[t] || renderHome)();
 }
 function signOut(silent) {
-  stopLoc(true); var t = S.token; S.token = null; store.set('jvgTok', null);
+  stopLoc(true); var t = S.token; S.token = null; store.set('jvgTok', null); store.set('jvgMe', null);
   if (t && !silent) fetch(API, { method: 'POST', body: JSON.stringify({ action: 'logout', token: t }) }).catch(function () { });
   $('#top').hidden = true; $('#tabs').hidden = true; setAccent(); renderLogin();
 }
@@ -183,7 +198,7 @@ function renderHome() {
   var lateNow = !d.flex && t.in && toMin(t.in) > toMin(r.start) + (r.grace || 0);
   var todayPerm = lateNow && ((d.month && d.month.days) || []).some(function (x) { return x.t && x.pm; });
   if (t.state === 'none') { big = '<button class="bigbtn in" id="bIn">Check in<small>' + nowHM() + '</small></button>'; sub = '<button class="btn sec small" id="bOd">🚗 On Duty (OD) instead</button>'; }
-  else if (t.state === 'in') { big = '<button class="bigbtn out" id="bOut">Check out<small>in since ' + t.in + '</small></button>'; }
+  else if (t.state === 'in') { big = '<button class="bigbtn out" id="bOut">Check out<small>in since ' + t.in + '</small></button>'; sub = '<button class="btn sec small" id="bOd">🚗 Leaving the office on duty (OD)</button>'; }
   else if (t.state === 'od') {
     var due = nextDue(t);
     big = '<button class="bigbtn od" id="bPing">📍 Punch location<small>' + (due.over ? 'due now' : 'next by ' + due.at) + '</small></button>';
@@ -193,6 +208,9 @@ function renderHome() {
     t.state === 'od' ? '<b>On duty</b> since ' + t.odSince + ' · punch your location every ' + r.odEvery + ' h' :
     'Checked in <b>' + t.in + '</b>' + (lateNow ? (todayPerm ? ' <span class="chip ok">Late permission</span>' : ' <span class="chip warn">Late</span>') : ' <span class="chip ok">On time</span>') + (t.out ? ' · out <b>' + t.out + '</b>' : '');
   var odBanner = t.state === 'od' && nextDue(t).over ? '<div class="banner bad">📍 Your OD location punch is due – tap the yellow button.</div>' : '';
+  if (S.stale) { big = big.replace('<button class="bigbtn', '<button disabled class="bigbtn').replace(/<small>[^<]*<\/small>/, '<small>⟳ updating…</small>'); sub = ''; }
+  var endT = new Date().getDay() === 6 && r.endSat ? r.endSat : r.end;
+  if (t.state === 'none' && endT) status += ' · ends <b>' + esc(endT) + '</b>' + (new Date().getDay() === 6 ? ' (Saturday)' : '');
   var fix = d.month.days.filter(function (x) { return x.fix && !x.t; }).slice(-5);
   var pay = d.pay, est = pay ? calcSalary(pay, pay.projected).net : 0;
   var working = t.state === 'in' || t.state === 'od', noLoc = t.log.some(function (x) { return (x.type === 'IN' || x.type === 'OD-IN') && !x.map; });
@@ -298,9 +316,10 @@ function startLoc(btn, silent) {
 }
 function stopLoc(byUser) { if (LOC.id !== null) navigator.geolocation.clearWatch(LOC.id); LOC.id = null; LOC.on = false; if (byUser) store.set('jvgLocOn', null); }
 function odForm() {
-  sheet('<h3>🚗 Start On Duty (OD)</h3><p class="muted">Use this when you work outside the office (client visit, joining formalities…). Your manager approves it within ' + S.data.rules.odWithin + ' hours. While on OD, punch your location every ' + S.data.rules.odEvery + ' hours.</p>' +
+  var mid = S.data.today.state === 'in';
+  sheet('<h3>🚗 ' + (mid ? 'Leaving the office on duty' : 'Start On Duty (OD)') + '</h3><p class="muted">' + (mid ? 'You checked in at ' + S.data.today.in + '. Use this when you go out for office work (client visit, site, bank…). Do not check out – tap <b>End OD</b> when the work is done, or check in again if you come back. ' : 'Use this when you work outside the office (client visit, joining formalities…). ') + 'Your manager approves it within ' + S.data.rules.odWithin + ' hours. While on OD, punch your location every ' + S.data.rules.odEvery + ' hours.</p>' +
     '<label>Where are you going? *</label><input id="odPlace" placeholder="Client / site / city"><label>Purpose *</label><input id="odWhy" placeholder="e.g. Joining formalities for 3 candidates">' +
-    '<div class="err" id="odErr"></div><div class="row" style="margin-top:10px"><button class="btn sec" id="odNo">Cancel</button><button class="btn gold" id="odGo">Start OD</button></div>');
+    '<div class="err" id="odErr"></div><div class="row" style="margin-top:10px"><button class="btn sec" id="odNo">Cancel</button><button class="btn gold" id="odGo">' + (mid ? 'Leave on OD now' : 'Start OD') + '</button></div>');
   $('#odNo').onclick = closeSheet;
   $('#odGo').onclick = function () {
     var p = $('#odPlace').value.trim(), w = $('#odWhy').value.trim(); if (!p || !w) { $('#odErr').textContent = 'Fill both fields.'; return; }
@@ -400,8 +419,13 @@ function renderLeave() {
   }
   form(); myRequests();
 }
+function endFor(k) { var r = S.data.rules, p = String(k || '').split('-').map(Number); return p.length === 3 && new Date(p[0], p[1] - 1, p[2]).getDay() === 6 && r.endSat ? r.endSat : r.end; }
+document.addEventListener('input', function (e) { if (e.target && e.target.id === 'rgOut') e.target.dataset.touched = '1'; });
+document.addEventListener('change', function (e) {   // Saturday ends earlier – the default out time follows the chosen date
+  if (!e.target || e.target.id !== 'rgDate') return; var o = $('#rgOut'); if (o && !o.dataset.touched) o.value = endFor(e.target.value);
+});
 function regFields(k) {
-  return '<label>Date</label><input type="date" id="rgDate" value="' + k + '" max="' + ymd(new Date()) + '"><div class="row"><div><label>Actual in time</label><input type="time" id="rgIn" value="' + esc(S.data.rules.start) + '"></div><div><label>Actual out time</label><input type="time" id="rgOut" value="' + esc(S.data.rules.end) + '"></div></div>' +
+  return '<label>Date</label><input type="date" id="rgDate" value="' + k + '" max="' + ymd(new Date()) + '"><div class="row"><div><label>Actual in time</label><input type="time" id="rgIn" value="' + esc(S.data.rules.start) + '"></div><div><label>Actual out time</label><input type="time" id="rgOut" value="' + esc(endFor(k)) + '"></div></div>' +
     '<label>Reason *</label><textarea id="rWhy" placeholder="e.g. Forgot to check out / network problem / was at a client"></textarea><p class="muted">Goes to your reporting manager (or the MD). Once approved, the day counts with these times.</p>';
 }
 function regForm(k) {
