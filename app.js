@@ -60,7 +60,12 @@ function showInstallBar(force) {
 
 /* ---------------- start */
 function start() {
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(function () { });
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('sw.js').then(function (r) { try { r.update(); } catch (e) { } }).catch(function () { });
+    // 26-Dec-26: a new version of the app was just installed → reload once at start, so the update shows at once (not on the next opening)
+    var t0 = Date.now(), had = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.addEventListener('controllerchange', function () { if (had && Date.now() - t0 < 20000 && !window._jvgRl) { window._jvgRl = 1; location.reload(); } });
+  }
   setTimeout(function () { showInstallBar(false); }, 1500);
   var q = new URLSearchParams(location.search);
   if (q.get('d')) return renderDecision(q.get('d'), q.get('a'));
