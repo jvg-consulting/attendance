@@ -115,6 +115,7 @@ function shell() {
   Array.prototype.forEach.call($('#tabs').children, function (b) { b.onclick = function () { go(b.dataset.t); }; });
 }
 function go(t) {
+  if (t !== 'home') gpsStop();
   S.tab = t; window.scrollTo(0, 0); view.classList.toggle('wide', t === 'admin');
   Array.prototype.forEach.call($('#tabs').children, function (b) { b.classList.toggle('on', b.dataset.t === t); });
   ({ home: renderHome, cal: renderCal, leave: renderLeave, pay: renderPay, appr: renderAppr, admin: renderAdmin, profile: renderProfile }[t] || renderHome)();
@@ -180,12 +181,49 @@ function renderPending() {
 }
 
 /* ---------------- home: check-in / check-out / OD */
+/* 28-Dec-26: the GPS is started as soon as the home screen opens, so a fix is ready when Check in is tapped (no more 2–3 taps) */
+var FIX = { p: null, id: null, err: 0 };
+function gpsWarm() {
+  if (!navigator.geolocation || FIX.id !== null) return;
+  try {
+    FIX.id = navigator.geolocation.watchPosition(function (p) {
+      var c = p.coords, f = { lat: c.latitude, lng: c.longitude, acc: c.accuracy, t: Date.now() };
+      if (!FIX.p || f.acc <= FIX.p.acc + 15 || Date.now() - FIX.p.t > 20000) FIX.p = f;   // keep the better fix, refresh old ones
+      FIX.err = 0; zoneLine();
+    }, function (e) { FIX.err = e.code || 2; zoneLine(); }, { enableHighAccuracy: true, maximumAge: 10000, timeout: 30000 });
+  } catch (e) { }
+}
+function gpsStop() { if (FIX.id !== null) { try { navigator.geolocation.clearWatch(FIX.id); } catch (e) { } FIX.id = null; } }
+document.addEventListener('visibilitychange', function () { if (document.hidden) gpsStop(); else if (S.tab === 'home' && S.data) gpsWarm(); });
+function distM(a, b, c, d) { var R = 6371000, r = Math.PI / 180, x = (c - a) * r, y = (d - b) * r, h = Math.sin(x / 2) * Math.sin(x / 2) + Math.cos(a * r) * Math.cos(c * r) * Math.sin(y / 2) * Math.sin(y / 2); return 2 * R * Math.asin(Math.sqrt(h)); }
+function zoneInfo() {   // null = no zone rule for this person
+  var z = S.data && S.data.rules && S.data.rules.zone; if (!z || !z.on || z.lat === null || z.lng === null || !z.r || S.data.zoneFree) return null;
+  if (!FIX.p) return { z: z, wait: true };
+  var dm = distM(FIX.p.lat, FIX.p.lng, z.lat, z.lng); return { z: z, dm: dm, inside: dm - Math.min(FIX.p.acc || 0, z.tol || 30) <= z.r };
+}
+function zoneLine() {
+  var el = $('#zoneLine'); if (!el) return; var t = S.data.today, zi = zoneInfo();
+  if (!zi || t.state === 'od' || t.state === 'out') { el.innerHTML = ''; return; }
+  if (FIX.err === 1) { el.innerHTML = '<span class="chip warn">📍 Location is blocked – allow it for this app in phone settings</span>'; return; }
+  if (zi.wait) { el.innerHTML = '<span class="muted">📍 Finding your location…</span>'; return; }
+  el.innerHTML = zi.inside ? '<span class="chip ok">📍 Inside the office attendance zone</span>'
+    : '<span class="chip warn">📍 Outside the office attendance zone · about ' + Math.round(zi.dm) + ' m away</span>';
+}
 function where() {
   return new Promise(function (ok) {
     if (!navigator.geolocation) return ok({});
-    navigator.geolocation.getCurrentPosition(function (p) { ok({ lat: p.coords.latitude, lng: p.coords.longitude, acc: p.coords.accuracy }); },
-      function (e) { toast(e.code === 1 ? 'Location is blocked – allow location for this app in your phone settings.' : 'Could not get your location – saved without it.', 5000); ok({}); },
-      { enableHighAccuracy: true, timeout: 15000, maximumAge: 30000 });
+    var fresh = FIX.p && Date.now() - FIX.p.t < 60000 && FIX.p.acc <= 60;
+    if (fresh) return ok({ lat: FIX.p.lat, lng: FIX.p.lng, acc: FIX.p.acc });
+    var done = false, finish = function (v) { if (!done) { done = true; ok(v); } };
+    var fromFix = function () { return FIX.p ? { lat: FIX.p.lat, lng: FIX.p.lng, acc: FIX.p.acc } : null; };
+    navigator.geolocation.getCurrentPosition(function (p) {
+      FIX.p = { lat: p.coords.latitude, lng: p.coords.longitude, acc: p.coords.accuracy, t: Date.now() }; finish({ lat: FIX.p.lat, lng: FIX.p.lng, acc: FIX.p.acc });
+    }, function (e) {
+      if (e.code === 1) { toast('📍 Location is blocked – allow location for this app in your phone settings.', 6000); return finish({}); }
+      navigator.geolocation.getCurrentPosition(function (p) { finish({ lat: p.coords.latitude, lng: p.coords.longitude, acc: p.coords.accuracy }); },   // quick network fix
+        function () { finish(fromFix() || {}); }, { enableHighAccuracy: false, timeout: 6000, maximumAge: 120000 });
+    }, { enableHighAccuracy: true, timeout: 9000, maximumAge: 15000 });
+    setTimeout(function () { var f = fromFix(); if (f) finish(f); }, 9500);   // never more than ~10 s: use the best fix so far
   });
 }
 function doPunch(kind, extra, btn) {
@@ -210,6 +248,7 @@ function renderHome() {
     big = '<button class="bigbtn od" id="bPing">📍 Punch location<small>' + (due.over ? 'due now' : 'next by ' + due.at) + '</small></button>';
     sub = '<button class="btn sec small" id="bOdOut">🏁 End OD for today</button>';
   } else { big = '<button class="bigbtn done" disabled>Done for today<small>' + (t.in || t.odSince) + ' – ' + (t.out || '') + '</small></button>'; sub = '<button class="btn gold" style="width:100%;font-size:15px;margin-bottom:8px" id="bOd">🚗 Go on OD now</button><button class="btn sec small" id="bIn2">Check in again</button>'; }
+  if (t.state === 'none' || t.state === 'in') gpsWarm();
   var status = t.state === 'none' ? 'Office starts at <b>' + esc(r.start) + '</b>' + (r.grace ? ' (+' + r.grace + ' min grace)' : '') :
     t.state === 'od' ? '<b>On duty</b> since ' + t.odSince + ' · punch your location every ' + r.odEvery + ' h' :
     'Checked in <b>' + t.in + '</b>' + (lateNow ? (todayPerm ? ' <span class="chip ok">Late permission</span>' : ' <span class="chip warn">Late</span>') : ' <span class="chip ok">On time</span>') + (t.out ? ' · out <b>' + t.out + '</b>' : '');
@@ -225,7 +264,7 @@ function renderHome() {
   view.innerHTML = odBanner + proofBanner(d.proofs) +
     (d.myOpen ? '<div class="banner">⏳ You have ' + d.myOpen + ' request(s) waiting for approval.</div>' : '') +
     '<div class="card quote">“' + esc(d.quote) + '”</div>' +
-    '<div class="card punch"><div class="status">' + status + '</div>' + big + '<div class="sp"></div>' + locBox + sub +
+    '<div class="card punch"><div class="status">' + status + '</div><div id="zoneLine" style="margin:-4px 0 8px;font-size:13px"></div>' + big + '<div class="sp"></div>' + locBox + sub +
     (t.log.length ? '<ul class="log" style="text-align:left;margin-top:12px">' + t.log.map(logLi).join('') + '</ul>' : '') + '</div>' +
     '<div class="card"><h3>' + esc(d.month.label) + ' <small>so far</small></h3><div class="tiles">' +
       tile('Present', m.present, (m.half ? m.half + ' half day(s)' : '') + (m.od ? (m.half ? ' · ' : '') + m.od + ' on OD' : '')) +
@@ -243,6 +282,7 @@ function renderHome() {
   on('bOdOut', function () { var b = this; if (confirm('End your OD for today?')) doPunch('OD-OUT', {}, b); });
   on('bOd', odForm); on('hPay', function (e) { e.preventDefault(); go('pay'); });
   on('bLoc', function () { startLoc(this); });
+  zoneLine();
   if (!working && LOC.on) stopLoc(false);
   if (working && !LOC.on && store.get('jvgLocOn') === '1') startLoc(null, true);
   Array.prototype.forEach.call(view.querySelectorAll('[data-fix]'), function (b) { b.onclick = function () { regForm(b.dataset.fix); }; });
