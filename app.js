@@ -64,7 +64,7 @@ function start() {
     navigator.serviceWorker.register('sw.js').then(function (r) { try { r.update(); } catch (e) { } }).catch(function () { });
     // 26-Dec-26: a new version of the app was just installed → reload once at start, so the update shows at once (not on the next opening)
     var t0 = Date.now(), had = !!navigator.serviceWorker.controller;
-    navigator.serviceWorker.addEventListener('controllerchange', function () { if (had && Date.now() - t0 < 20000 && !window._jvgRl) { window._jvgRl = 1; location.reload(); } });
+    navigator.serviceWorker.addEventListener('controllerchange', function () { if (had && Date.now() - t0 < 20000 && !window._jvgRl) { window._jvgRl = 1; if (S.punching) S.reloadAfter = true; else location.reload(); } });   // 29-Dec-26: never reload in the middle of a punch
   }
   setTimeout(function () { showInstallBar(false); }, 1500);
   var q = new URLSearchParams(location.search);
@@ -85,6 +85,7 @@ function loadMe() {
   var wasShown = !!S.data && !!S.me;
   return api('me').then(function (j) {
     var stale = S.stale; S.stale = false;
+    if (S.punching && !S.punchDone) { S.me = j.me; S.data = j; return; }   // 29-Dec-26: a punch is running – do not redraw the button under the person's finger
     if (!j.waiting) store.set('jvgMe', JSON.stringify({ d: ymd(new Date()), u: String(S.token || '').slice(-10), j: j }));
     // a background refresh must not wipe a form someone is filling: only the Home screen is redrawn then
     if (stale && wasShown && (S.tab !== 'home' || !$('#sheet').hidden)) { S.me = j.me; S.data = j; shell(); Array.prototype.forEach.call($('#tabs').children, function (b) { b.classList.toggle('on', b.dataset.t === S.tab); }); return; }
@@ -194,7 +195,7 @@ function gpsWarm() {
   } catch (e) { }
 }
 function gpsStop() { if (FIX.id !== null) { try { navigator.geolocation.clearWatch(FIX.id); } catch (e) { } FIX.id = null; } }
-document.addEventListener('visibilitychange', function () { if (document.hidden) gpsStop(); else if (S.tab === 'home' && S.data) gpsWarm(); });
+document.addEventListener('visibilitychange', function () { if (document.hidden) { if (!S.punching) gpsStop(); } else if (S.tab === 'home' && S.data) gpsWarm(); });
 function distM(a, b, c, d) { var R = 6371000, r = Math.PI / 180, x = (c - a) * r, y = (d - b) * r, h = Math.sin(x / 2) * Math.sin(x / 2) + Math.cos(a * r) * Math.cos(c * r) * Math.sin(y / 2) * Math.sin(y / 2); return 2 * R * Math.asin(Math.sqrt(h)); }
 function zoneInfo() {   // null = no zone rule for this person
   var z = S.data && S.data.rules && S.data.rules.zone; if (!z || !z.on || z.lat === null || z.lng === null || !z.r || S.data.zoneFree) return null;
@@ -209,33 +210,50 @@ function zoneLine() {
   el.innerHTML = zi.inside ? '<span class="chip ok">📍 Inside the office attendance zone</span>'
     : '<span class="chip warn">📍 Outside the office attendance zone · about ' + Math.round(zi.dm) + ' m away</span>';
 }
-function where() {
+function where(btn) {
   return new Promise(function (ok) {
     if (!navigator.geolocation) return ok({});
-    var fresh = FIX.p && Date.now() - FIX.p.t < 60000 && FIX.p.acc <= 60;
-    if (fresh) return ok({ lat: FIX.p.lat, lng: FIX.p.lng, acc: FIX.p.acc });
-    var done = false, finish = function (v) { if (!done) { done = true; ok(v); } };
-    var fromFix = function () { return FIX.p ? { lat: FIX.p.lat, lng: FIX.p.lng, acc: FIX.p.acc } : null; };
+    var zoned = !!zoneInfo(), good = zoned ? 40 : 60, maxWait = zoned ? 20000 : 10000, t0 = Date.now();
+    var pick = function () { return FIX.p ? { lat: FIX.p.lat, lng: FIX.p.lng, acc: FIX.p.acc } : null; };
+    var fresh = function () { return FIX.p && Date.now() - FIX.p.t < 60000 && FIX.p.acc <= good; };
+    if (fresh()) return ok(pick());
+    gpsWarm();
+    var done = false, finish = function (v) { if (done) return; done = true; clearInterval(tk); ok(v); };
     navigator.geolocation.getCurrentPosition(function (p) {
-      FIX.p = { lat: p.coords.latitude, lng: p.coords.longitude, acc: p.coords.accuracy, t: Date.now() }; finish({ lat: FIX.p.lat, lng: FIX.p.lng, acc: FIX.p.acc });
+      var f = { lat: p.coords.latitude, lng: p.coords.longitude, acc: p.coords.accuracy, t: Date.now() };
+      if (!FIX.p || f.acc <= FIX.p.acc || Date.now() - FIX.p.t > 20000) FIX.p = f;
     }, function (e) {
-      if (e.code === 1) { toast('📍 Location is blocked – allow location for this app in your phone settings.', 6000); return finish({}); }
-      navigator.geolocation.getCurrentPosition(function (p) { finish({ lat: p.coords.latitude, lng: p.coords.longitude, acc: p.coords.accuracy }); },   // quick network fix
-        function () { finish(fromFix() || {}); }, { enableHighAccuracy: false, timeout: 6000, maximumAge: 120000 });
-    }, { enableHighAccuracy: true, timeout: 9000, maximumAge: 15000 });
-    setTimeout(function () { var f = fromFix(); if (f) finish(f); }, 9500);   // never more than ~10 s: use the best fix so far
+      if (e.code === 1) { toast('📍 Location is blocked – allow location for this app in your phone settings.', 6000); finish({}); }
+    }, { enableHighAccuracy: true, timeout: maxWait, maximumAge: 15000 });
+    if (!zoned) navigator.geolocation.getCurrentPosition(function (p) { if (!FIX.p) FIX.p = { lat: p.coords.latitude, lng: p.coords.longitude, acc: p.coords.accuracy, t: Date.now() }; }, function () { }, { enableHighAccuracy: false, timeout: 6000, maximumAge: 120000 });   // quick network fix
+    var tk = setInterval(function () {   // check every ½ s: send as soon as the fix is good, or the best one when time is up
+      if (fresh()) return finish(pick());
+      var el = Date.now() - t0;
+      if (btn && btn.disabled) btn.innerHTML = '📍 Getting location…<small>' + (FIX.p ? 'accuracy ±' + Math.round(FIX.p.acc) + ' m · ' : '') + Math.max(0, Math.ceil((maxWait - el) / 1000)) + ' s</small>';
+      if (el >= maxWait) finish(pick() || {});
+    }, 500);
   });
 }
 function doPunch(kind, extra, btn) {
-  busy(btn, true, kind === 'OUT' ? 'Checking out…' : 'Getting location…');
-  return where().then(function (loc) {
+  if (S.punching) return Promise.resolve();   // 29-Dec-26: one punch at a time (no double taps)
+  S.punching = true; S.punchDone = false;
+  busy(btn, true, kind === 'OUT' ? 'Checking out…' : '📍 Getting location…');
+  var end = function () { S.punching = false; if (S.reloadAfter) { S.reloadAfter = false; setTimeout(function () { location.reload(); }, 1500); } };
+  return where(btn).then(function (loc) {
+    if (btn) btn.innerHTML = kind === 'OUT' ? 'Checking out…' : 'Saving…';
     return api('punch', Object.assign({ kind: kind, device: device() }, loc, extra || {}));
   }).then(function (j) {
-    S.data.today = j.today; toast((TYPE[kind] || kind) + ' at ' + j.punch.time + (j.punch.far ? ' · ' + j.punch.far : ''));
+    S.punchDone = true; S.data.today = j.today; toast((TYPE[kind] || kind) + ' at ' + j.punch.time + (j.punch.far ? ' · ' + j.punch.far : ''), 4000);
     if (navigator.vibrate) navigator.vibrate(60);
     if (kind === 'OD-IN') askNotify();
-    return loadMe();
-  }).catch(function (e) { busy(btn, false); toast(e.message, 5000); });
+    if (S.tab === 'home') renderHome();   // show "Checked in" at once, then refresh the rest
+    return loadMe().catch(function () { });
+  }).then(end, function (e) {
+    end(); busy(btn, false);
+    var m = String(e && e.message || e);
+    if (/already checked in|already checked out/i.test(m)) { loadMe().catch(function () { }); return toast('✅ ' + m, 4000); }   // the earlier tap got through
+    toast(m, 7000);
+  });
 }
 function renderHome() {
   var d = S.data, t = d.today, m = d.month.t, lv = d.leave, r = d.rules, big = '', sub = '';
@@ -391,7 +409,7 @@ setInterval(function () {
   try { if (window.Notification && Notification.permission === 'granted') new Notification('JVG Attendance', { body: 'OD: please punch your location now.', icon: 'icon-192.png' }); } catch (e) { }
   if (S.tab === 'home') renderHome(); toast('📍 OD: please punch your location now.', 6000);
 }, 60000);
-document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible' && S.token && S.me && S.tab === 'home' && S.data && !S.data.waiting) loadMe().catch(function () { }); });
+document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible' && !S.punching && S.token && S.me && S.tab === 'home' && S.data && !S.data.waiting) loadMe().catch(function () { }); });
 
 /* ---------------- calendar */
 var CODE = { 'P': 'Present', 'P/A': 'Half day', 'A': 'Absent', 'L': 'Paid leave', 'L/LOP': 'Leave – part unpaid', 'LOP': 'Unpaid leave', 'WO': 'Weekly off', 'H': 'Holiday', 'OD': 'On duty', 'CO': 'Comp-off', '-': 'Not employed' };
