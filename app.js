@@ -288,7 +288,7 @@ function renderHome() {
       tile('Present', m.present, (m.half ? m.half + ' half day(s)' : '') + (m.od ? (m.half ? ' · ' : '') + m.od + ' on OD' : '')) +
       tile('Late', m.lates, (r.freeLates - m.lates > 0 ? (r.freeLates - m.lates) + ' free left' : m.lateCut ? fmtN(m.lateCut) + ' day adjusted' : 'next lates cost ½ day')) +
       (m.permN ? tile('Late permission', (m.perms || 0) + ' / ' + m.permN, Math.max(0, m.permN - (m.perms || 0)) + ' left · up to ' + (r.permMax || 90) + ' min') : '') +
-      tile('Leave balance', fmtN(lv.left), lv.probation ? 'probation' : (lv.add ? '+' + lv.add + ' credited this month' : 'carried forward')) +
+      tile('Leave balance', fmtN(lv.left), (lv.co && lv.co.left ? '+ ' + fmtN(lv.co.left) + ' comp-off · ' : '') + (lv.probation ? 'probation' : (lv.add ? '+' + lv.add + ' credited this month' : 'carried forward'))) +
       tile('Absent / LOP', fmtN(m.absent + m.lop), m.lop ? fmtN(m.lop) + ' unpaid leave' : '') + '</div>' +
       (pay ? '<p class="muted" style="margin:10px 0 0">Estimated take-home this month: <b style="color:var(--ink)">' + rupee(est) + '</b> (if you attend every remaining working day) · <a href="#" class="lnk" id="hPay">calculator</a></p>' : '') + '</div>' +
     (fix.length ? '<div class="card"><h3>Needs attention</h3><div class="list">' + fix.map(function (x) {
@@ -448,11 +448,11 @@ function dayDetail(k) {
 /* ---------------- leave, regularisation, planned OD */
 function renderLeave() {
   var l = S.data.leave, r = S.data.rules;
-  view.innerHTML = '<div class="card"><h3>Leave balance · ' + esc(l.label) + '</h3><div class="tiles">' + tile('Opening', fmtN(l.op), 'carried forward') + tile('Credited', fmtN(l.add), l.coAdd ? 'incl. ' + fmtN(l.coAdd) + ' comp-off' : l.probation ? 'probation' : 'this month') +
+  view.innerHTML = '<div class="card"><h3>Leave balance · ' + esc(l.label) + '</h3><div class="tiles">' + tile('Opening', fmtN(l.op), 'carried forward') + tile('Credited', fmtN(l.add), l.probation ? 'probation' : 'this month') +
     tile('Availed', fmtN(l.used), (l.lateFromLeave ? fmtN(l.lateFromLeave) + ' for lates · ' : '') + (l.pending ? fmtN(l.pending) + ' pending' : '')) + tile('Balance', fmtN(l.left), l.lop ? fmtN(l.lop) + ' unpaid this month' : '') + '</div>' +
     '<p class="muted" style="margin:10px 0 0">' + (l.probation ? '🕒 Probation' + (l.probationEnds ? ' until <b>' + fmtD(l.probationEnds) + '</b>' : '') + ' – no leave credit yet; leave without balance is unpaid. ' + l.perQuarter + ' leaves are credited every quarter from <b>' + fmtD(l.nextCredit) + '</b>.' :
-      l.perQuarter + ' paid leaves are credited every quarter (Jan, Apr, Jul, Oct)' + (l.carry ? ' and the balance carries forward' : '; unused leave lapses at quarter end') + '. Late deductions and half days are adjusted from the balance first. No leave encashment.') + '</p></div>' +
-    '<div class="card"><h3>Apply</h3><div class="seg wrap" id="lType">' + ['Leave', 'Emergency leave', 'Regularise', 'OD', 'Comp-off'].map(function (t, i) { return '<button data-v="' + t + '"' + (i ? '' : ' class="on"') + '>' + (t === 'OD' ? 'On duty' : t) + '</button>'; }).join('') + '</div><div id="lForm"></div></div>' +
+      l.perQuarter + ' paid leaves are credited every quarter (Jan, Apr, Jul, Oct)' + (l.carry ? ' and the balance carries forward' : '; unused leave lapses at quarter end') + '. Late deductions and half days are adjusted from the balance first. No leave encashment.') + '</p></div>' + coCard(l.co) +
+    '<div class="card"><h3>Apply</h3><div class="seg wrap" id="lType">' + ['Leave', 'Emergency leave', 'Comp-off leave', 'Regularise', 'OD', 'Comp-off'].map(function (t, i) { return '<button data-v="' + t + '"' + (i ? '' : ' class="on"') + '>' + ({ 'OD': 'On duty', 'Comp-off': 'Claim comp-off', 'Comp-off leave': 'Use comp-off' }[t] || t) + '</button>'; }).join('') + '</div><div id="lForm"></div></div>' +
     '<div class="card"><h3>My requests</h3><div class="list" id="myReq"><p class="muted">Loading…</p></div></div>';
   var type = 'Leave';
   Array.prototype.forEach.call($('#lType').children, function (b) { b.onclick = function () { Array.prototype.forEach.call($('#lType').children, function (x) { x.classList.toggle('on', x === b); }); type = b.dataset.v; form(); }; });
@@ -461,14 +461,14 @@ function renderLeave() {
     if (type === 'Regularise') { f.innerHTML = regFields(today); }
     else if (type === 'Comp-off') f.innerHTML = '<label>Day you worked (weekly off / holiday)</label><input type="date" id="coDate" max="' + today + '">' +
       '<label style="display:flex;align-items:center;gap:8px"><input type="checkbox" id="rHalf" style="width:auto"> I worked only half the day</label>' +
-      '<label>How do you want to use it?</label><div class="seg wrap" id="coUse"><button data-v="bal" class="on">Add to my leave balance</button><button data-v="day">Take a day off</button></div>' +
+      '<label>How do you want to use it?</label><div class="seg wrap" id="coUse"><button data-v="bal" class="on">Add to my comp-off balance</button><button data-v="day">Take a day off</button></div>' +
       '<div id="coDayBox" hidden><label>Day off on</label><input type="date" id="coDay" min="' + today + '"></div>' +
       '<label>What work did you do? *</label><textarea id="rWhy" placeholder="e.g. Client visit on Sunday / urgent joining work"></textarea>' +
-      '<p class="muted">Goes to your reporting manager (or the MD). Once approved: added to your leave balance, or the chosen day is a paid comp-off (your leave balance is not used).</p>';
+      '<p class="muted">Goes to your reporting manager (or the MD). Once approved: added to your comp-off balance (use it later with “Use comp-off”), or the chosen day is a paid comp-off. Your paid-leave balance is not touched.</p>';
     else f.innerHTML = '<div class="row"><div><label>From</label><input type="date" id="rFrom" value="' + today + '"></div><div><label>To</label><input type="date" id="rTo" value="' + today + '"></div></div>' +
       (type === 'OD' ? '<label>Start time (optional)</label><input type="time" id="rIn">' : '<label style="display:flex;align-items:center;gap:8px"><input type="checkbox" id="rHalf" style="width:auto"> Half day (only when From = To)</label>') +
       '<label>' + (type === 'OD' ? 'Where and why *' : 'Reason *') + '</label><textarea id="rWhy"></textarea>' +
-      '<p class="muted">' + (type === 'Leave' ? 'Planned leave – apply before the day.' : type === 'Emergency leave' ? 'For sudden leave – can be applied up to 7 days back.' : 'Planned OD for a future day, or a past day you forgot to mark (up to 7 days).') + '</p>';
+      '<p class="muted">' + (type === 'Leave' ? 'Planned leave – apply before the day.' : type === 'Emergency leave' ? 'For sudden leave – can be applied up to 7 days back.' : type === 'Comp-off leave' ? 'Paid day(s) off from your comp-off balance – <b>' + fmtN(((S.data.leave || {}).co || {}).free || 0) + ' day(s) available</b>. Can be applied up to 7 days back. Your paid-leave balance is not used.' : 'Planned OD for a future day, or a past day you forgot to mark (up to 7 days).') + '</p>';
     f.innerHTML += '<div class="err" id="rErr"></div><button class="btn" style="width:100%" id="rGo">Send for approval</button>';
     var coUse = 'bal';
     if ($('#coUse')) Array.prototype.forEach.call($('#coUse').children, function (b) { b.onclick = function () { Array.prototype.forEach.call($('#coUse').children, function (x) { x.classList.toggle('on', x === b); }); coUse = b.dataset.v; $('#coDayBox').hidden = coUse !== 'day'; }; });
@@ -499,9 +499,15 @@ function regForm(k) {
     api('request', { type: 'Regularise', from: $('#rgDate').value, inTime: $('#rgIn').value, outTime: $('#rgOut').value, reason: $('#rWhy').value })
       .then(function (j) { closeSheet(); toast('✔ ' + j.msg, 4000); loadMe(); }).catch(function (e) { busy(b, false); $('#rErr').textContent = e.message; }); };
 }
+function coCard(c) {   // 30-Dec-26: comp-off balance, shown like the paid-leave balance
+  c = c || { earned: 0, used: 0, pending: 0, pendingEarn: 0, left: 0 };
+  return '<div class="card"><h3>Comp-off balance</h3><div class="tiles">' + tile('Earned', fmtN(c.earned), c.pendingEarn ? fmtN(c.pendingEarn) + ' awaiting approval' : 'worked on off days') +
+    tile('Availed', fmtN(c.used), c.pending ? fmtN(c.pending) + ' pending' : '') + tile('Balance', fmtN(c.left), c.left ? 'use with “Use comp-off”' : '') + '</div>' +
+    '<p class="muted" style="margin:10px 0 0">Worked on a Sunday or holiday? Claim it with “Claim comp-off”. Once approved it is added here, and you can take it later as a paid day off with “Use comp-off”.</p></div>';
+}
 function stChip(s) { return '<span class="chip ' + (s === 'Approved' ? 'ok' : s === 'Rejected' ? 'bad' : s === 'Pending' ? 'warn' : '') + '">' + esc(s) + '</span>'; }
 function reqLine(x) {
-  if (x.type === 'Comp-off') return '<b>Comp-off</b> · worked ' + fmtD(x.from) + (x.half ? ' (½)' : '') + ' → ' + (x.coUse && x.coUse !== 'Balance' ? 'day off ' + fmtD(x.coUse) : 'leave balance');
+  if (x.type === 'Comp-off') return '<b>Comp-off</b> · worked ' + fmtD(x.from) + (x.half ? ' (½)' : '') + ' → ' + (x.coUse && x.coUse !== 'Balance' ? 'day off ' + fmtD(x.coUse) : 'comp-off balance');
   return '<b>' + esc(x.type) + '</b> · ' + fmtD(x.from) + (x.to && x.to !== x.from ? ' – ' + fmtD(x.to) : '') + (x.half ? ' (½)' : '') + (x.type === 'Regularise' ? ' · ' + esc(x.inTime) + '–' + esc(x.outTime) : x.days ? ' · ' + fmtN(x.days) + ' day(s)' : ''); }
 function myRequests() {
   api('myRequests').then(function (j) {
