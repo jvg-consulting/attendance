@@ -202,8 +202,9 @@ function renderPending() {
 /* ---------------- home: check-in / check-out / OD */
 /* 28-Dec-26: the GPS is started as soon as the home screen opens, so a fix is ready when Check in is tapped (no more 2–3 taps) */
 var FIX = { p: null, id: null, err: 0 };
+function noTrack() { return !!(S.data && S.data.noTrack); }   // 31-Dec-26: the MD – location never asked for or sent
 function gpsWarm() {
-  if (!navigator.geolocation || FIX.id !== null) return;
+  if (!navigator.geolocation || FIX.id !== null || noTrack()) return;
   try {
     FIX.id = navigator.geolocation.watchPosition(function (p) {
       var c = p.coords, f = { lat: c.latitude, lng: c.longitude, acc: c.accuracy, t: Date.now() };
@@ -230,7 +231,7 @@ function zoneLine() {
 }
 function where(btn) {
   return new Promise(function (ok) {
-    if (!navigator.geolocation) return ok({});
+    if (!navigator.geolocation || noTrack()) return ok({});
     var zoned = !!zoneInfo(), good = zoned ? 40 : 60, maxWait = zoned ? 20000 : 10000, t0 = Date.now();
     var pick = function () { return FIX.p ? { lat: FIX.p.lat, lng: FIX.p.lng, acc: FIX.p.acc } : null; };
     var fresh = function () { return FIX.p && Date.now() - FIX.p.t < 60000 && FIX.p.acc <= good; };
@@ -295,7 +296,7 @@ function renderHome() {
   var fix = d.month.days.filter(function (x) { return x.fix && !x.t; }).slice(-5);
   var pay = d.pay, est = pay ? calcSalary(pay, pay.projected).net : 0;
   var working = t.state === 'in' || t.state === 'od', noLoc = t.log.some(function (x) { return (x.type === 'IN' || x.type === 'OD-IN') && !x.map; });
-  var locBox = working ? '<div class="locbox' + (LOC.on ? ' on' : '') + '">' + (LOC.on ? '<span class="dotlive"></span><span>Location sharing is <b>on</b>' + (LOC.last ? ' · last ' + LOC.last : '') + '</span>'
+  var locBox = working && !noTrack() ? '<div class="locbox' + (LOC.on ? ' on' : '') + '">' + (LOC.on ? '<span class="dotlive"></span><span>Location sharing is <b>on</b>' + (LOC.last ? ' · last ' + LOC.last : '') + '</span>'
       : '<span>' + (noLoc ? '⚠ Your check-in has <b>no location</b>.' : 'Share your location while you are checked in.') + '</span><button class="btn small" id="bLoc">📍 Share location</button>') + '</div>' : '';
   view.innerHTML = odBanner + proofBanner(d.proofs) +
     (d.myOpen ? '<div class="banner">⏳ You have ' + d.myOpen + ' request(s) waiting for approval.</div>' : '') +
@@ -320,7 +321,8 @@ function renderHome() {
   on('bLoc', function () { startLoc(this); });
   zoneLine();
   if (!working && LOC.on) stopLoc(false);
-  if (working && !LOC.on && store.get('jvgLocOn') === '1') startLoc(null, true);
+  if (noTrack() && LOC.on) stopLoc(true);
+  if (working && !LOC.on && !noTrack() && store.get('jvgLocOn') === '1') startLoc(null, true);
   Array.prototype.forEach.call(view.querySelectorAll('[data-fix]'), function (b) { b.onclick = function () { regForm(b.dataset.fix); }; });
   Array.prototype.forEach.call(view.querySelectorAll('[data-proof]'), function (b) { b.onclick = function () { proofForm(b.dataset.proof); }; });
 }
@@ -380,6 +382,7 @@ function sendLoc(p, force) {
   }).catch(function () { LOC.busy = false; });
 }
 function startLoc(btn, silent) {
+  if (noTrack()) { if (btn) toast('Location is not recorded for you.'); return; }
   if (!navigator.geolocation) { toast('This browser cannot share location.'); return; }
   if (btn) busy(btn, true, 'Asking permission…');
   navigator.geolocation.getCurrentPosition(function (p) {
