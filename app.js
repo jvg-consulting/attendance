@@ -25,6 +25,23 @@ function api(action, data) {
       return j;
     });
 }
+/* 31-Dec-26 speed: show the last copy of a screen at once (same day), fetch the fresh one quietly and redraw only if it changed */
+function swrKey(key) { return 'swr_' + String(S.token || '').slice(-10) + '_' + key; }
+function swrGet(key) { var k = swrKey(key); if (S.swr && S.swr[k]) return S.swr[k]; try { var o = JSON.parse(store.get(k) || 'null'); return o && o.d === ymd(new Date()) ? o.j : null; } catch (e) { return null; } }
+function swrPut(key, j) { var k = swrKey(key); (S.swr = S.swr || {})[k] = j; store.set(k, JSON.stringify({ d: ymd(new Date()), j: j })); }
+function swr(key, action, data, draw, onErr) {
+  var first = swrGet(key), firstTxt = first ? JSON.stringify(first) : '';
+  if (first) draw(first, true);
+  return api(action, data).then(function (j) { var c = j.cached; delete j.cached; swrPut(key, j); if (JSON.stringify(j) !== firstTxt) draw(j, false); return j; })
+    .catch(function (e) { if (!first) onErr(e); });
+}
+function prefetch() {   // right after the home screen: get this month's calendar (and the admins' Today) ready in the background
+  if (!S.me || !S.data || S.data.waiting || S._pf === ymd(new Date())) return; S._pf = ymd(new Date());
+  setTimeout(function () {
+    var m = S.data.month && S.data.month.month; if (m && !swrGet('cal_' + m)) api('month', { month: m }).then(function (j) { delete j.cached; swrPut('cal_' + m, j); }).catch(function () { });
+    if (S.me.admin && !swrGet('adToday')) api('admToday').then(function (j) { delete j.cached; swrPut('adToday', j); }).catch(function () { });
+  }, 1200);
+}
 function toast(m, ms) { var t = $('#toast'); t.textContent = m; t.classList.add('show'); clearTimeout(t._h); t._h = setTimeout(function () { t.classList.remove('show'); }, ms || 3200); }
 function busy(btn, on, txt) { if (!btn) return; if (on) { btn._t = btn.innerHTML; btn.disabled = true; btn.innerHTML = txt || 'Please wait…'; } else { btn.disabled = false; if (btn._t) btn.innerHTML = btn._t; } }
 function sheet(html) { var s = $('#sheet'); $('#sheetBody').innerHTML = html; s.hidden = false; $('#tabs').style.visibility = 'hidden'; s.onclick = function (e) { if (e.target === s) closeSheet(); }; }
@@ -98,6 +115,7 @@ function applyMe(j) {
   setAccent(S.me.prefs && S.me.prefs.accent);
   shell(); go(S.tab || 'home');
   if (S.me.needPhone && !S.stale) askPhone();
+  prefetch();
 }
 function shell() {
   $('#top').hidden = false; $('#tabs').hidden = false;
@@ -417,8 +435,9 @@ function codeCls(c) { return c === 'P/A' ? 'c-half' : c === 'L/LOP' ? 'c-LOP' : 
 function codeLabel(x) { return (CODE[x.c] || (x.t ? 'Today' : '—')) + (x.l ? ' · late' : '') + (x.pm ? ' · late permission' : ''); }
 function renderCal(month) {
   month = month || S.month || S.data.month.month; S.month = month;
-  view.innerHTML = '<div class="card"><p class="muted">Loading ' + esc(month) + '…</p></div>';
-  api('month', { month: month }).then(function (j) { S.cal = j; drawCal(j); }).catch(function (e) { view.innerHTML = '<div class="card err">' + esc(e.message) + '</div>'; });
+  if (!swrGet('cal_' + month)) view.innerHTML = '<div class="card"><p class="muted">Loading ' + esc(month) + '…</p></div>';
+  swr('cal_' + month, 'month', { month: month }, function (j) { if (S.tab !== 'cal' || S.month !== month || !$('#sheet').hidden) return; S.cal = j; drawCal(j); },
+    function (e) { if (S.tab === 'cal' && S.month === month) view.innerHTML = '<div class="card err">' + esc(e.message) + '</div>'; });
 }
 function shiftMonth(m, n) { var p = m.split('-').map(Number), d = new Date(p[0], p[1] - 1 + n, 1); return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2); }
 function drawCal(j) {
@@ -710,7 +729,11 @@ function adProofs(el) {
   }).catch(fail(el));
 }
 function adToday(el) {
-  api('admToday').then(function (j) {
+  if (!swrGet('adToday')) el.innerHTML = '<div class="card"><p class="muted">Loading today…</p></div>';
+  swr('adToday', 'admToday', {}, function (j) { if (S.tab !== 'admin' || S.admin !== 'today' || !document.body.contains(el)) return; adTodayDraw(el, j); }, fail(el));
+}
+function adTodayDraw(el, j) {
+  (function () {
     var c = {}; j.list.forEach(function (x) { c[x.status] = (c[x.status] || 0) + 1; }); var late = j.list.filter(function (x) { return x.late; }).length;
     var cls = { 'In office': 'ok', 'Checked out': 'acc', 'On OD': 'warn', 'On leave': 'acc', 'Not in': 'bad', 'Off': '', 'Not yet': '' };
     el.innerHTML = '<div class="card"><h3>' + esc(j.date) + '</h3><div class="tiles">' + tile('In office', (c['In office'] || 0) + (c['Checked out'] || 0), late + ' late') + tile('On OD', c['On OD'] || 0, '') + tile('On leave', c['On leave'] || 0, '') + tile('Not in', c['Not in'] || 0, j.pending + ' request(s) pending') + '</div>' +
@@ -720,7 +743,7 @@ function adToday(el) {
           (x.in ? 'In ' + esc(x.in) + (x.late ? ' <span class="chip warn">late</span>' : '') : '') + (x.out ? ' · out ' + esc(x.out) : '') + (x.lastOd ? ' · last OD punch ' + esc(x.lastOd) : '') + (x.far ? ' · <span class="chip warn">' + esc(x.far) + '</span>' : '') +
           (x.map ? ' · <a href="' + esc(x.map) + '" target="_blank" rel="noopener" class="lnk">map ↗</a>' : '') + '</div></div>'; }).join('') + '</div></div>';
     var pf = $('#adPf'); if (pf) pf.onclick = function (e) { e.preventDefault(); renderAdmin('proofs'); };
-  }).catch(fail(el));
+  })();
 }
 /* joining dates + earlier accumulated leave for everyone on one screen (admins / super admins) */
 function bulkDoj(j) {
